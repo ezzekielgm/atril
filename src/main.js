@@ -643,7 +643,7 @@ function offerFile(file, { title, onDone, nota, boton } = {}) {
     escritorio.guardarComo(file.name, file).then((ruta) => {
       if (!ruta) return;
       hecho();
-      toast(`Guardado en «${String(ruta).split(/[\\/]/).pop()}».`, { action: "Ver carpeta", onAction: () => escritorio.mostrarEnCarpeta(ruta), ms: 5000 });
+      avisoGuardado(ruta);
     }).catch((e) => { console.error(e); toast("No se pudo guardar el archivo."); });
     return;
   }
@@ -663,9 +663,9 @@ function offerFile(file, { title, onDone, nota, boton } = {}) {
               if (e && e.name === "AbortError") return;
               // En la app del iPad no hay descargas: un enlace abre un visor sin poder guardar (y con otro nombre)
               if (esIOS()) { toast("No se abrió el menú. Vuelve a tocar el botón.", { ms: 5000 }); return; }
-              downloadFile(file); close(); hecho();
+              downloadFile(file); close(); hecho(); avisoDescarga(file.name);
             }
-          } else { downloadFile(file); close(); hecho(); }
+          } else { downloadFile(file); close(); hecho(); avisoDescarga(file.name); }
         },
       }),
       el("button", { class: "action plain", text: "Cerrar", onclick: () => close() })
@@ -674,6 +674,10 @@ function offerFile(file, { title, onDone, nota, boton } = {}) {
       : canShare ? el("p", { class: "small-print", text: "En el menú, elige «Guardar en Archivos» y la carpeta (en el iPad, iCloud u OneDrive)." }) : null,
     canShare && /\.docx$/i.test(file.name) && boton !== "Compartir" ? el("p", { class: "small-print", id: "nota-docx", text: "Mejor «Guardar en Archivos» (ahí puedes escoger la carpeta de OneDrive) que el icono de otra app del menú: así queda como Word (.docx)." }) : null,
   ].filter(Boolean));
+}
+/** En el navegador el archivo va a la carpeta de descargas: se dice con claridad (y que se puede mirar ahí). */
+function avisoDescarga(nombre) {
+  toast(`Descargado: «${nombre}». Está en la carpeta de descargas de tu navegador (normalmente «Descargas»).`, { ms: 12000 });
 }
 function downloadFile(file) {
   const url = URL.createObjectURL(file);
@@ -1377,7 +1381,7 @@ async function htmlParaExportar(html) {
   return box.innerHTML;
 }
 
-async function exportWord(kind, item, { compartir = false } = {}) {
+async function exportWord(kind, item, { compartir = false, otraCarpeta = false } = {}) {
   const close = busy("Preparando el Word…");
   try {
     const { buildDocx } = await import("./docx-export.js");
@@ -1388,7 +1392,7 @@ async function exportWord(kind, item, { compartir = false } = {}) {
     const nombre = item.source && /\.docx$/i.test(item.source) ? item.source : safeFileName(item.title) + ".docx";
     const file = new File([blob], nombre, { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
     // Atril del ordenador: encima del Word original (o donde diga, la primera vez)
-    if (escritorio.activo && !compartir) { await guardarWordEnPC(kind, item, file); return; }
+    if (escritorio.activo && !compartir) { await guardarWordEnPC(kind, item, file, { preguntar: otraCarpeta }); return; }
     offerFile(file, compartir ? {
       title: "Word listo para compartir",
       boton: "Compartir",
@@ -1406,6 +1410,20 @@ async function exportWord(kind, item, { compartir = false } = {}) {
 }
 
 const nombreDeRuta = (ruta) => String(ruta || "").split(/[\\/]/).pop();
+/** Dice dónde ha quedado un archivo guardado en el ordenador (la ruta entera) y deja el aviso 14 s, con «Ver carpeta». */
+function avisoGuardado(ruta, que = "Guardado en") {
+  toast(`${que}: ${ruta}`, { action: "Ver carpeta", onAction: () => escritorio.mostrarEnCarpeta(ruta), ms: 14000 });
+}
+/** Archivo → «Guardar como Word en otra carpeta…» (Ctrl+Mayús+S): siempre abre la ventana del sistema para elegir dónde. */
+async function guardarWordOtraCarpeta() {
+  if (!escritorio.activo) { toast("En el navegador, el Word se guarda en la carpeta de descargas. Atril para el ordenador deja elegir la carpeta."); return; }
+  let d = null;
+  if (currentView === "editor") { await editor.flush(); d = { kind: editor.kind, id: editor.id }; }
+  else if (currentView === "reader") d = { kind: reader.kind, id: reader.id };
+  const item = d && (await store.get(d.kind, d.id));
+  if (!item) { toast("Abre antes un discurso o una nota."); return; }
+  await exportWord(d.kind, item, { otraCarpeta: true });
+}
 
 /**
  * Atril del ordenador: guarda el Word encima del original (item.rutaPC) o, si no tiene, pregunta dónde.
@@ -1441,7 +1459,7 @@ async function guardarWordEnPC(kind, item, file, { preguntar = false } = {}) {
   const it = await store.get(kind, item.id);
   if (it) await store.put(kind, { ...it, rutaPC: ruta, source: nombreDeRuta(ruta), alPC: Math.max(Date.now(), it.updated || 0) });
   if (currentView === "home") renderHome();
-  toast(`Guardado en «${nombreDeRuta(ruta)}».`, { action: "Ver carpeta", onAction: () => escritorio.mostrarEnCarpeta(ruta), ms: 5000 });
+  avisoGuardado(ruta);
   return true;
 }
 
@@ -6140,6 +6158,7 @@ const disenoPC = {
           el("div", { id: "insp-esquema-lector" }), el("div", { id: "insp-esquema-editor" })),
         el("section", { class: "insp-sec", id: "insp-ensayos" }),
         el("section", { class: "insp-sec", id: "insp-citas" }),
+        el("section", { class: "insp-sec", id: "insp-word" }),
         el("section", { class: "insp-sec", id: "insp-dado" })));
     this.montarMenus();
     this.montarBiblioteca();
@@ -6196,6 +6215,7 @@ const disenoPC = {
         { label: "Abrir un Word…", atajo: k("Ctrl+O"), run: abrirWord },
         "-",
         { label: "Guardar como Word", atajo: enEditor ? k("Ctrl+S") : "", si: hay, run: () => this.conDoc((kd, it) => exportWord(kd, it)) },
+        { label: "Guardar como Word en otra carpeta…", atajo: k("Ctrl+Mayús+S"), si: hay && escritorio.activo, run: () => guardarWordOtraCarpeta() },
         { label: "Guardar como PDF…", atajo: k("Ctrl+P"), si: hay, run: () => this.conDoc((kd, it) => exportPdf(kd, it)) },
         { label: "Compartir…", si: hay, run: () => this.conDoc((kd, it) => abrirCompartir(kd, it)) },
         "-",
@@ -6491,6 +6511,24 @@ const disenoPC = {
             onclick: () => this.irACita(c) }))));
     }
 
+    // Dónde está el Word (en el programa del ordenador: la ruta entera, con «Ver carpeta»; en el navegador, que va a Descargas)
+    const wordEl = $("#insp-word", insp);
+    wordEl.hidden = !esDoc;
+    if (esDoc) {
+      if (escritorio.activo) {
+        rellenar(wordEl,
+          el("h3", { class: "insp-h" }, el("span", { text: "Word en el ordenador" })),
+          item.rutaPC ? el("p", { class: "insp-ruta", id: "insp-ruta", title: item.rutaPC, text: item.rutaPC })
+            : el("p", { class: "insp-nota", text: "Aún no se ha guardado como Word desde Atril: al guardarlo, te preguntará dónde." }),
+          item.rutaPC ? el("button", { class: "text-btn insp-link", id: "insp-ver-carpeta", text: "Ver carpeta", onclick: () => escritorio.mostrarEnCarpeta(item.rutaPC) }) : null,
+          el("button", { class: "text-btn insp-link", id: "insp-otra-carpeta", text: item.rutaPC ? "Guardar en otra carpeta…" : "Guardar como Word…", onclick: () => guardarWordOtraCarpeta() }));
+      } else {
+        rellenar(wordEl,
+          el("h3", { class: "insp-h" }, el("span", { text: "Guardar como Word" })),
+          el("p", { class: "insp-nota", text: "En el navegador, el Word se descarga en la carpeta de descargas (normalmente «Descargas»)." }));
+      }
+    }
+
     // Dónde lo he dado
     const dadoEl = $("#insp-dado", insp);
     dadoEl.hidden = !esDoc;
@@ -6685,8 +6723,10 @@ function arrastrarWords() {
 /** Atajos de teclado de cualquier pantalla (sobre todo para el ordenador): Ctrl+O abrir un Word, Ctrl+N discurso nuevo. */
 function atajosGenerales() {
   document.addEventListener("keydown", (e) => {
-    if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || !$("#overlay").hidden || presentar.activo) return;
+    if (!(e.metaKey || e.ctrlKey) || e.altKey || !$("#overlay").hidden || presentar.activo) return;
     const k = (e.key || "").toLowerCase();
+    // Ctrl+Mayús+S: guardar el Word eligiendo la carpeta (solo en el programa del ordenador)
+    if (e.shiftKey) { if (k === "s" && escritorio.activo && (currentView === "editor" || currentView === "reader")) { e.preventDefault(); guardarWordOtraCarpeta(); } return; }
     if (k === "o") { e.preventDefault(); abrirWord(); }
     else if (k === "n" && currentView !== "editor") { e.preventDefault(); nuevoDiscurso(); }
   });

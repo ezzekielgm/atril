@@ -2021,3 +2021,5 @@ button.rep-editable { background: none; border: 1px dashed var(--border); border
 .rep-dur input { width: 7em; }
 .rep-mini.primario { background: var(--accent-vivo); color: var(--on-vivo); border-color: var(--accent-vivo); }
 .rep-hueco { width: 44px; }
+
+.insp-ruta { margin: 2px 0 4px; font: 500 12px/1.35 ui-monospace, Menlo, Consolas, monospace; color: var(--text); overflow-wrap: anywhere; word-break: break-all; }

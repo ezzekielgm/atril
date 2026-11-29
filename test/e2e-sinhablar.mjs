@@ -79,11 +79,11 @@ await page.waitForTimeout(400);
 ok("Al volver con el dedo a un bloque ya esperado no se espera otra vez (queda 0:00)", await page.evaluate(() => { const r = window.__atril.reader; r.actualizarSilencio(); return r.silencioRestante() === 0; }));
 await page.evaluate(async (html) => { await window.__atril.store.put("docs", { id: "fin", title: "Acaba en respuestas", html: html + '<p class="publico">Final (0:12)</p>', created: 1, updated: 1, target: 8 }); }, HTML);
 await page.goto(URL + "#/leer/docs/fin");
-await page.waitForSelector("#reader-content p.publico");
-await page.evaluate(() => { window.__atril.timer.toggle(); const sc = window.__atril.reader.scrollEl; sc.scrollTop = sc.scrollHeight; });
+await page.waitForFunction(() => [...document.querySelectorAll("#reader-content p.publico")].some((p) => /Final/.test(p.textContent)));
+await page.evaluate(() => { if (!window.__atril.timer.running) window.__atril.timer.toggle(); const sc = window.__atril.reader.scrollEl; sc.scrollTop = sc.scrollHeight; });
 await page.waitForTimeout(800);
 ok("Si el texto acaba en un bloque «No hablo yo», al llegar al final también se cuenta atrás", await page.evaluate(() => { const r = window.__atril.reader; r.actualizarSilencio(); return !!r.silencio && r.silencio.etiqueta === "Final" && r.silencioRestante() > 0; }));
-await page.evaluate(() => window.__atril.timer.toggle());
+await page.evaluate(() => { if (window.__atril.timer.running) window.__atril.timer.toggle(); });
 // --- Tiempo estimado del editor: suma lo que no hablas ---
 await page.goto(URL + "#/editar/docs/sh");
 await page.waitForSelector("#editor p.publico");
