@@ -1061,7 +1061,7 @@ path.tz.rotu.k-rosa { stroke: #ff6fae; }
 .lienzo.modo-texto .lz-pauta { display: none; }
 .lienzo.modo-texto .lz-herramientas > .lz-grupo:not(.lz-modo) { display: none; }
 .lz-svg { display: block; width: 100%; touch-action: none; cursor: crosshair; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-.lz-hoja.con-lapiz .lz-svg { touch-action: pan-y; }
+.lz-vivo { position: absolute; left: 0; top: 0; pointer-events: none; touch-action: none; }
 .lz-hoja.con-goma .lz-svg { cursor: cell; }
 .lz-pauta line { stroke: var(--border); stroke-width: 1; opacity: .7; }
 .lz-ayuda { flex: none; margin: 0; padding: 6px 14px calc(8px + env(safe-area-inset-bottom)); font-size: 13px; color: var(--muted); text-align: center; background: var(--desk); }

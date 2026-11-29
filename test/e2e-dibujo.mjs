@@ -140,7 +140,7 @@ await page.screenshot({ path: `${OUTDIR}/92-lector-dibujo.png` });
 
 // ============ Seguridad: del SVG que llega no se guarda nada ============
 const limpio = await page.evaluate(() => window.__atril.sanitize('<figure class="dibujo" data-dibujo=\'{"h":300,"t":[{"c":"negro","h":"b","s":4,"p":[10,10,50,100,100,50,200,50,50]}]}\'><svg onload="alert(1)"><script>alert(2)</script><foreignObject><img src=x onerror=alert(3)></foreignObject><path d="M0 0"/></svg></figure><figure><img src="x"></figure><p>fin</p>'));
-ok("El dibujo se rehace solo a partir de sus datos", /^<figure class="dibujo" data-dibujo="[^"]+"><svg viewBox="0 0 1000 300" role="img" aria-label="Dibujo"><path class="tz k-negro" stroke-width="2.8" d="M[\d.,\sQLl-]+"><\/path><\/svg><\/figure><p>fin<\/p>$/.test(limpio), limpio.slice(0, 160));
+ok("El dibujo se rehace solo a partir de sus datos", /^<figure class="dibujo" data-dibujo="[^"]+"><svg viewBox="0 0 1000 300" role="img" aria-label="Dibujo"><path class="tz k-negro" stroke-width="2" d="M[\d.,\sQLl-]+"><\/path><\/svg><\/figure><p>fin<\/p>$/.test(limpio), limpio.slice(0, 160));
 ok("Sin scripts ni atributos peligrosos, y fuera los <figure> que no son dibujos", !/onload|script|onerror|foreignObject|alert/.test(limpio));
 ok("Datos con valores raros se corrigen", await page.evaluate(() => {
   const h = window.__atril.sanitize('<figure class="dibujo" data-dibujo=\'{"h":99999,"t":[{"c":"<b>","h":"x","s":999,"p":[-5,99999,500,"a",2,3,10,20,30]}]}\'></figure>');

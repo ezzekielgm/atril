@@ -78,13 +78,13 @@ const tr = await page.evaluate(() => {
   return p ? { clase: p.getAttribute("class"), ancho: Number(p.getAttribute("stroke-width")), d: p.getAttribute("d"), cs: getComputedStyle(p) && { fill: getComputedStyle(p).fill, cap: getComputedStyle(p).strokeLinecap } } : null;
 });
 ok("El trazo es una línea de bolígrafo (redonda, sin relleno)", tr && tr.clase === "tz k-negro" && tr.cs.fill === "none" && tr.cs.cap === "round", JSON.stringify(tr && { c: tr.clase, f: tr.cs.fill }));
-ok("Escribiendo suave sale fino (1,2–2 de grosor; antes 2–3,5)", tr && tr.ancho >= 1.2 && tr.ancho <= 2, String(tr && tr.ancho));
-ok("El grosor de serie es el fino-medio (2,5), con «Fino» todavía más fino", await page.evaluate(() => {
+ok("Escribiendo suave sale fino (0,8–1,3 de grosor; antes 1,2–2 y todavía antes 2–3,5)", tr && tr.ancho >= 0.8 && tr.ancho <= 1.3, String(tr && tr.ancho));
+ok("El grosor de serie es el del medio (2,2), con «Fino» todavía más fino", await page.evaluate(() => {
   const g = [...document.querySelectorAll(".lienzo .lz-grosor")];
   return g.length === 3 && g[1].getAttribute("aria-pressed") === "true";
 }));
 const segmentos = tr ? (tr.d.match(/Q/g) || []).length : 0;
-ok("El temblor del lápiz se filtra (muchos menos tramos que puntos)", segmentos > 20 && segmentos < puntos.length / 2, `${segmentos} tramos de ${puntos.length} puntos`);
+ok("Los puntos del lápiz se respetan (solo se quitan los repetidos; ya no hay media de 5 puntos que redondee la letra)", segmentos > puntos.length * 0.4 && segmentos < puntos.length, `${segmentos} tramos de ${puntos.length} puntos`);
 await page.screenshot({ path: `${OUTDIR}/lapiz-trazo.png`, clip: { x: caja.x + 30, y: caja.y + 100, width: 220, height: 90 } });
 await page.click(".lienzo .lz-hecho");
 await page.waitForSelector(".lienzo", { state: "detached" });
@@ -146,7 +146,7 @@ const img = await page.evaluate(async () => {
   return { w: im.naturalWidth, h: im.naturalHeight, src: i.src, nitidez: tinta / Math.max(1, tinta + medio) };
 });
 ok("La imagen del Word/PDF se hace a 2000 px de ancho", img.w === 2000, `${img.w}×${img.h}`);
-ok("…y nítida (la mayoría de píxeles del trazo son tinta, no borde gris)", img.nitidez > 0.6, img.nitidez.toFixed(2));
+ok("…y nítida (la mitad de los píxeles del trazo fino son tinta, no borde gris)", img.nitidez > 0.45, img.nitidez.toFixed(2));
 fs.writeFileSync(`${OUTDIR}/lapiz-word.png`, Buffer.from(img.src.split(",")[1], "base64"));
 
 // ============ 3. Guardar como Word en el iPad ============

@@ -3,11 +3,11 @@
 //  - «A texto»: una hoja de texto (<textarea>) donde «Escribir a mano» del iPad convierte en letra lo que se
 //    escribe con el lápiz. Lo hace el iPad: en un <textarea> es donde mejor funciona.
 //  - «A mano»: se dibuja; con el lápiz, el dedo mueve la hoja (la mano puede apoyarse). Sin lápiz, con el dedo.
-import { ANCHO, TINTAS, limpiarDibujo, pathDe, claseDe, anchoDe } from "./dibujo-svg.js";
+import { ANCHO, TINTAS, limpiarDibujo, claseDe, crearTrazador, pathsSvg } from "./dibujo-svg.js";
 
 const NOMBRES = { negro: "Negro", azul: "Azul", rojo: "Rojo", verde: "Verde", amarillo: "Amarillo", rosa: "Rosa" };
-// Bolígrafo fino de serie (Ezequiel: «no escribe fino»): se pinta a 0,7 × este número (ver anchoDe)
-const GROSORES = { b: [1.6, 2.5, 4], r: [16, 24, 36] };
+// Bolígrafo fino de serie (Ezequiel: «no escribe fino»): se pinta a 0,5 × este número (ver GROSOR_BOLI en dibujo-svg.js)
+const GROSORES = { b: [1.2, 2.2, 3.6], r: [16, 24, 36] };
 const RADIO_GOMA = 14;
 const PAUTA = 64; // separación de las líneas de la hoja
 
@@ -43,6 +43,7 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
   let herramienta = "b";
   const color = { b: "negro", r: "amarillo" };
   const grosor = { b: GROSORES.b[1], r: GROSORES.r[1] };
+  const NS = "http://www.w3.org/2000/svg";
   let lapizVisto = false;
   let cambios = false;
   let modo = conTexto && modoInicial === "texto" ? "texto" : "tinta";
@@ -76,7 +77,6 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
     btn({ "data-m": "tinta", title: "Se queda escrito a mano, como un dibujo" }, icono("pluma") + "<span>A mano</span>")) : null;
   const caja = h("div", { class: "lz-herramientas", role: "toolbar" }, modos, herramientas, colores, grosores, acciones);
 
-  const NS = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(NS, "svg");
   svg.setAttribute("class", "lz-svg");
   const gPauta = document.createElementNS(NS, "g");
@@ -90,7 +90,13 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
     placeholder: "Escribe aquí con el Apple Pencil: el iPad lo va pasando a letra.\nPara borrar una palabra, haz un garabato encima.",
   }) : null;
   if (texto) texto.addEventListener("input", () => { cambios = true; });
-  const hoja = h("div", { class: "lz-hoja" }, h("div", { class: "lz-papel" }, svg, texto));
+  // Trazo vivo: dos canvas encima del SVG (como las apps de dibujo). `capa` tiene los tramos ya cerrados del trazo que se
+  // está escribiendo y `cola` solo el último trocito hasta la punta del lápiz. Se pinta dentro del propio evento del
+  // lápiz, sin esperar al siguiente fotograma; al levantarlo, el trazo pasa al SVG y los canvas se vacían a la vez.
+  const capa = h("canvas", { class: "lz-vivo", "aria-hidden": "true" }), cola = h("canvas", { class: "lz-vivo", "aria-hidden": "true" });
+  const ctx2d = (c) => c.getContext("2d", { desynchronized: true });
+  const cCapa = ctx2d(capa), cCola = ctx2d(cola);
+  const hoja = h("div", { class: "lz-hoja" }, h("div", { class: "lz-papel" }, svg, capa, cola, texto));
   const AYUDA = {
     tinta: "«A mano»: se queda tal como lo escribes, como un dibujo. Con el lápiz, el dedo mueve la hoja y puedes apoyar la mano.",
     texto: "«A texto»: lo que escribes con el lápiz se convierte en letra. Si no lo hace, en los Ajustes del iPad → Apple Pencil, activa «Escribir a mano».",
@@ -113,9 +119,19 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
   // ---------- Pintar ----------
   const orden = (lista) => [...lista.filter((t) => t.h === "r"), ...lista.filter((t) => t.h !== "r")];
   function pintarTrazos() {
-    gTrazos.innerHTML = orden(trazos).map((t) => `<path class="${claseDe(t)}" stroke-width="${anchoDe(t)}" d="${pathDe(t)}"/>`).join("");
+    gTrazos.innerHTML = orden(trazos).map((t) => pathsSvg(t)).join("");
     bDeshacer.disabled = !hechos.length;
     bRehacer.disabled = !deshechos.length;
+  }
+  function ajustarCanvas() {
+    const w = svg.clientWidth || svg.getBoundingClientRect().width, hh = (w * H) / ANCHO;
+    if (!w) return;
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    for (const c of [capa, cola]) {
+      c.style.width = `${w}px`; c.style.height = `${hh}px`;
+      const cw = Math.round(w * dpr), ch = Math.round(hh * dpr);
+      if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; }
+    }
   }
   function pintarPauta() {
     let lineas = "";
@@ -126,6 +142,7 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
     svg.setAttribute("viewBox", `0 0 ${ANCHO} ${H}`);
     const w = svg.clientWidth || svg.getBoundingClientRect().width;
     if (w) svg.style.height = `${(w * H) / ANCHO}px`;
+    ajustarCanvas();
     pintarPauta();
   }
   function pintarHerramientas() {
@@ -144,24 +161,45 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
   herramientas.addEventListener("click", (e) => { const b = e.target.closest("[data-h]"); if (b) { herramienta = b.dataset.h; pintarHerramientas(); } });
 
   // ---------- Dibujar ----------
-  let activo = null, actual = null, borrados = null, raf = 0;
+  let activo = null, actual = null, borrados = null, traz = null, dedo = null, escala = 1;
   const punto = (e) => {
     const r = svg.getBoundingClientRect();
     return [((e.clientX - r.left) * ANCHO) / r.width, ((e.clientY - r.top) * H) / r.height];
   };
-  function anadir(e) {
-    const [x, y] = punto(e);
-    const p = actual.p, n = p.length;
-    if (n >= 3 && Math.hypot(p[n - 3] - x, p[n - 2] - y) < 0.8) return;
-    const pr = actual.q ? Math.round((e.pressure || 0.5) * 100) : 50;
-    p.push(Math.round(Math.min(ANCHO, Math.max(0, x)) * 10) / 10, Math.round(Math.min(H, Math.max(0, y)) * 10) / 10, pr);
+  function pintarTramo(c, t) {
+    c.lineWidth = t.w * escala;
+    c.beginPath();
+    c.moveTo(t.x0 * escala, t.y0 * escala);
+    c.quadraticCurveTo(t.cx * escala, t.cy * escala, t.x1 * escala, t.y1 * escala);
+    c.stroke();
   }
-  function pintarVivo() {
-    raf = 0;
-    if (!actual) { vivo.setAttribute("d", ""); return; }
+  function limpiarVivo() {
+    cCapa.clearRect(0, 0, capa.width, capa.height);
+    cCola.clearRect(0, 0, cola.width, cola.height);
+  }
+  function prepararVivo() {
+    // El color y la transparencia de la tinta salen de la hoja de estilos (cada tema tiene los suyos)
     vivo.setAttribute("class", claseDe(actual));
-    vivo.setAttribute("stroke-width", anchoDe(actual));
-    vivo.setAttribute("d", pathDe(actual));
+    const cs = getComputedStyle(vivo);
+    escala = capa.width / ANCHO;
+    for (const c of [cCapa, cCola]) { c.strokeStyle = cs.stroke; c.lineCap = "round"; c.lineJoin = "round"; }
+    capa.style.opacity = cola.style.opacity = actual.h === "r" ? cs.opacity : "";
+    limpiarVivo();
+  }
+  function anadir(e) {
+    const [x0, y0] = punto(e);
+    const x = Math.round(Math.min(ANCHO, Math.max(0, x0)) * 10) / 10, y = Math.round(Math.min(H, Math.max(0, y0)) * 10) / 10;
+    const pr = actual.q ? Math.round((e.pressure || 0.5) * 100) : 50;
+    const antes = traz.n();
+    const nuevos = traz.anadir(x, y, pr);
+    if (traz.n() > antes) actual.p.push(x, y, pr);
+    for (const t of nuevos) pintarTramo(cCapa, t);
+  }
+  function pintarCola() {
+    cCola.clearRect(0, 0, cola.width, cola.height);
+    if (actual.h === "r") return; // el rotulador es transparente: la cola se sumaría al trazo
+    const t = traz.cola();
+    if (t) pintarTramo(cCola, t);
   }
   function borrarEn(e) {
     const [x, y] = punto(e);
@@ -176,26 +214,34 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
   svg.addEventListener("pointerdown", (e) => {
     if (modo === "texto") return; // «A texto»: escribe el iPad en la hoja de texto
     if (e.pointerType === "pen" && !lapizVisto) { lapizVisto = true; hoja.classList.add("con-lapiz"); }
-    if (e.pointerType === "touch" && lapizVisto) return; // con lápiz, el dedo mueve la hoja
+    if (e.pointerType === "touch" && lapizVisto) {
+      // Con lápiz, el dedo mueve la hoja (a mano: el svg no deja desplazar para que el lápiz no se corte nunca)
+      if (!dedo) { dedo = { id: e.pointerId, y: e.clientY, top: hoja.scrollTop }; try { svg.setPointerCapture(e.pointerId); } catch {} }
+      return;
+    }
     if (activo || (e.pointerType === "mouse" && e.button !== 0)) return;
     e.preventDefault();
     try { svg.setPointerCapture(e.pointerId); } catch {}
     activo = e.pointerId;
     if (herramienta === "g") { borrados = []; borrarEn(e); return; }
     actual = { c: color[herramienta], h: herramienta, s: grosor[herramienta], q: e.pointerType === "pen" ? 1 : 0, p: [] };
+    traz = crearTrazador(actual);
+    prepararVivo();
     anadir(e);
-    pintarVivo();
+    pintarCola();
   });
   svg.addEventListener("pointermove", (e) => {
+    if (dedo && e.pointerId === dedo.id) { hoja.scrollTop = dedo.top - (e.clientY - dedo.y); return; }
     if (e.pointerId !== activo) return;
     e.preventDefault();
     const evs = typeof e.getCoalescedEvents === "function" ? e.getCoalescedEvents() : [];
     const lista = evs.length ? evs : [e];
     if (herramienta === "g") { for (const x of lista) borrarEn(x); return; }
     for (const x of lista) anadir(x);
-    if (!raf) raf = requestAnimationFrame(pintarVivo);
+    pintarCola();
   });
   const fin = (e) => {
+    if (dedo && e.pointerId === dedo.id) { dedo = null; return; }
     if (e.pointerId !== activo) return;
     activo = null;
     if (herramienta === "g") {
@@ -204,20 +250,28 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
       pintarTrazos();
       return;
     }
+    if (actual) {
+      // El último punto de verdad (aunque estuviera muy cerca del anterior), para que la línea llegue donde se levantó
+      const antes = traz.n();
+      traz.cerrar();
+      const u = traz.ultimo();
+      if (traz.n() > antes && u) actual.p.push(u[0], u[1], u[2]);
+    }
     if (actual && actual.p.length >= 3) {
       trazos.push(actual);
       hechos.push({ t: "+", tr: actual });
       deshechos.length = 0;
       cambios = true;
+      // El trazo pasa al SVG y los canvas se vacían en el mismo momento (no se ve ningún salto)
+      if (actual.h === "r") pintarTrazos(); else { gTrazos.insertAdjacentHTML("beforeend", pathsSvg(actual)); bDeshacer.disabled = false; bRehacer.disabled = true; }
     }
-    actual = null;
-    cancelAnimationFrame(raf); raf = 0;
+    actual = null; traz = null;
+    limpiarVivo();
     vivo.setAttribute("d", "");
-    pintarTrazos();
   };
   svg.addEventListener("pointerup", fin);
   svg.addEventListener("pointercancel", fin);
-  // El lápiz no desplaza la hoja ni activa «Escribir a mano» del iPad; el dedo sí desplaza si hay lápiz
+  // El lápiz no desplaza la hoja ni activa «Escribir a mano» del iPad
   svg.addEventListener("touchstart", (e) => {
     if (modo === "texto") return;
     if ([...e.changedTouches].some((t) => t.touchType === "stylus") || !lapizVisto) e.preventDefault();
