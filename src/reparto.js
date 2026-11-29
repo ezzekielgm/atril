@@ -66,8 +66,8 @@ export function moverPunto(raiz, kp, ku, delta) {
   return true;
 }
 
-/** Lo mínimo que puede durar cada parte: 30 s y, si tiene vídeos o puntos, lo que ocupan (los vídeos enteros y 15 s por punto). */
-export const minimosPartes = (partes) => partes.map((p) => Math.max(MIN_PARTE, p.unidades.reduce((a, u) => a + (u.fijo || MIN_UNIDAD), 0)));
+/** Lo mínimo que puede durar cada parte: 30 s y, si tiene vídeos o puntos, lo que ocupan (los vídeos enteros y 15 s por punto), redondeado hacia arriba a medios minutos. */
+export const minimosPartes = (partes) => partes.map((p) => Math.max(MIN_PARTE, Math.ceil(p.unidades.reduce((a, u) => a + (u.fijo || MIN_UNIDAD), 0) / PASO) * PASO)); // a pasos de 30 s: así el título («4,5 min») lo guarda exacto y el total no se desvía
 
 /** Cambia el tiempo de una parte (delta segundos; las demás partes compensan: el total del discurso no cambia). */
 export function moverParteTiempo(raiz, kp, delta) {

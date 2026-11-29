@@ -13,8 +13,14 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const MAYUS = "A-ZÁÉÍÓÚÜÑ";
 const MARCA_PARTE = /\(\s*(\d{1,3}(?:[.,]\d)?)\s*(?:mins?|minutos?)\.?\s*\)/gi;
 // Una racha de palabras en mayúsculas justo antes de «(N mins.)» (sin puntos dentro: un punto cierra la frase anterior)
-// (sin «:», «(» ni «)»: «(Sl 23:1) TÍTULO» y «párr. 4) TÍTULO» no deben meter el final de la frase anterior en el título)
-const TITULO = new RegExp(`((?:[¿¡"“«]?[${MAYUS}0-9][${MAYUS}0-9'’"”»?!,;\\-–—/]*\\s+)*[¿¡"“«]?[${MAYUS}0-9][${MAYUS}0-9'’"”»?!,;\\-–—/]*)\\s*$`);
+const TITULO = new RegExp(`((?:[¿¡"“«(]?[${MAYUS}0-9][${MAYUS}0-9'’"”»?!,;:()\\-–—/]*\\s+)*[¿¡"“«(]?[${MAYUS}0-9][${MAYUS}0-9'’"”»?!,;:()\\-–—/]*)\\s*$`);
+/** Si el título empieza con el final de la frase anterior («4) TÍTULO», «23:1) TÍTULO»: un «)» que no abrió nadie), se quita ese principio. Devuelve [título, cuánto se quitó]. */
+function recortarTitulo(t) {
+  let prof = 0, ini = 0;
+  for (let i = 0; i < t.length; i++) { if (t[i] === "(") prof++; else if (t[i] === ")") { if (prof) prof--; else ini = i + 1; } }
+  const resto = t.slice(ini), blancos = resto.length - resto.trimStart().length;
+  return [resto.trim(), ini + blancos];
+}
 
 const normalizar = (t) => String(t || "").replace(/\r\n?/g, "\n").replace(/[  ​]/g, " ").replace(/[ \t]+/g, " ");
 
@@ -111,7 +117,8 @@ export function parsearBosquejo(entrada) {
     const antes = texto.slice(ini, m.index).replace(/\s+$/, "");
     let titulo = "", empieza = m.index;
     const t = TITULO.exec(antes);
-    if (t && /[A-ZÁÉÍÓÚÜÑ]{2}/.test(t[1])) { titulo = t[1].trim(); empieza = ini + t.index; }
+    const [rec, quitado] = t ? recortarTitulo(t[1]) : ["", 0];
+    if (rec && /[A-ZÁÉÍÓÚÜÑ]{2}/.test(rec)) { titulo = rec; empieza = ini + t.index + quitado; }
     else if (antes.trim() && antes.length <= 90 && !/[.?!]$/.test(antes.trim())) { titulo = antes.trim(); empieza = ini; } // línea corta con el título en minúsculas
     marcas.push({ titulo, minutos, empieza, acaba: m.index + m[0].length });
   }

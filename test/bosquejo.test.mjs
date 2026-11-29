@@ -10,6 +10,7 @@ import { ajustar, tiemposDeParte, mover, repartoIgual, repartoEscrito, reescalar
 import { crearPlan, tiempoPrevisto, contarPalabras } from "../src/tiempo.js";
 import { buildDocx } from "../src/docx-export.js";
 import { STYLE_MAP_BOSQUEJO } from "../src/estilos-word.js";
+import { minimosPartes } from "../src/reparto.js";
 
 import { BOSQUEJO } from "./bosquejo-ejemplo.mjs";
 
@@ -68,6 +69,23 @@ prueba("Las frases no se cortan en «párr. 6» ni dentro de corchetes", dividir
   prueba("Una instrucción de «leer» aparte no cuenta como texto escrito por él", us.length === 1 && us[0].escritas === 3, String(us[0] && us[0].escritas));
   const mm = mover([60, 30], [false, false], 0, 30, [60, 90]);
   prueba("Una parte no baja de lo que ocupan sus vídeos y puntos (mínimos por elemento)", mm === null || mm[1] >= 90, JSON.stringify(mm));
+}
+
+{
+  const a = parsearBosquejo("PRIMERA (4 mins.)\nIdea.\nDISCURSO PÚBLICO: LA FE (3 mins.)\nx");
+  prueba("Un título con «:» («DISCURSO PÚBLICO: LA FE») se queda entero", a.partes[1].titulo === "DISCURSO PÚBLICO: LA FE" && a.partes[0].bloques.length === 1, a.partes[1].titulo);
+  const b = parsearBosquejo("PRIMERA PARTE (4 mins.) Idea uno (Sl 23:1) HAGAMOS DEL AMOR (UNA META) (3 mins.) Otra idea.");
+  prueba("Un título con paréntesis en un bosquejo de una línea («HAGAMOS DEL AMOR (UNA META)») se queda entero y la parte anterior conserva sus puntos", b.partes.length === 2 && b.partes[1].titulo === "HAGAMOS DEL AMOR (UNA META)" && b.partes[0].bloques[0].texto === "Idea uno (Sl 23:1)", JSON.stringify(b.partes.map((p) => [p.titulo, p.bloques.length])));
+  const c = parsearBosquejo("PRIMERA PARTE (4 mins.) Idea (w21.03 12 párr. 4) «NO TE DESANIMES»: FE (3 mins.) Otra.");
+  prueba("««NO TE DESANIMES»: FE» tras una referencia", c.partes[1] && c.partes[1].titulo === "«NO TE DESANIMES»: FE", c.partes[1] && c.partes[1].titulo);
+}
+{
+  const mins = minimosPartes([{ unidades: [{ fijo: 111 }, { fijo: null }, { fijo: null }] }, { unidades: [] }]);
+  prueba("El mínimo de una parte es múltiplo de 30 s (141 s → 150 s): así el total no se desvía al moverla", mins[0] === 150 && mins[1] === 30, mins.join());
+  // Bajar la parte hasta su mínimo, muchas veces: el total se mantiene y se para
+  let segs = [180, 180];
+  for (let i = 0; i < 6; i++) { const n = mover(segs, [false, false], 0, -30, mins); if (n) segs = n; }
+  prueba("Bajando una parte hasta su mínimo, el total no cambia y se para en el mínimo", suma(segs) === 360 && segs[0] === 150, segs.join());
 }
 
 // ---------- 3. Reparto del tiempo ----------
