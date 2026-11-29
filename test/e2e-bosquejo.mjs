@@ -113,6 +113,31 @@ const tiempoParte = (page, k) => page.$$eval(".sheet .rep-parte", (cs, k) => cs[
   const guardado = await page.evaluate((id) => window.__atril.store.get("docs", id), docId);
   ok("Todo queda guardado en el discurso (tiempos en el texto)", /\(12,5 min\)/.test(guardado.html) && /\(\d+:\d\d\)<\/p>/.test(guardado.html));
 
+  // --- Fallos que encontró la revisión: marca duplicada, punto vacío, título con «N min» sin paréntesis ---
+  await page.click('[data-cmd="reparto"]');
+  await page.waitForSelector(".sheet .rep-parte");
+  await page.click(".sheet >> text=Repartir por igual");
+  await page.click(".sheet >> text=Cerrar");
+  await page.evaluate(() => { const p = document.querySelector("#editor p.punto"); p.append(" y algo más"); });
+  await page.click('[data-cmd="reparto"]');
+  await page.waitForSelector(".sheet .rep-parte");
+  await page.locator(".sheet .rep-parte").first().locator(".rep-fila").nth(1).locator('.rep-paso[aria-label*="más"]').click();
+  const p1 = await page.evaluate(() => document.querySelector("#editor p.punto").textContent);
+  ok("Escribir detrás de la marca «(m:ss)» y repartir no duplica la marca (solo queda una, al final)", (p1.match(/\(\d+:\d\d\)/g) || []).length === 1 && /\(\d+:\d\d\)$/.test(p1) && p1.includes("y algo más"), p1);
+  await page.evaluate(() => { const p = document.querySelectorAll("#editor p.punto")[1]; p.innerHTML = "<br>"; });
+  await page.locator(".sheet .rep-parte").first().locator(".rep-fila").nth(0).locator('.rep-paso[aria-label*="más"]').click();
+  const vacio = await page.evaluate(() => document.querySelectorAll("#editor p.punto")[1].innerHTML);
+  ok("Un punto vacío recibe su marca en la misma línea (sin <br> delante)", !/<br>\(/.test(vacio) && !vacio.includes("<br>(") , vacio);
+  await page.evaluate(() => { const h = document.querySelectorAll("#editor h2")[1]; h.textContent = "OTRA PARTE 6 min"; });
+  await page.locator(".sheet .rep-parte").nth(1).locator('.rep-cab .rep-paso[aria-label*="más"]').click().catch(() => {});
+  await page.waitForTimeout(200);
+  const h2 = await page.evaluate(() => document.querySelectorAll("#editor h2")[1].textContent);
+  ok("Un título con «6 min» sin paréntesis se reemplaza, no se le añade otro", (h2.match(/min/g) || []).length === 1, h2);
+  await page.click(".sheet >> text=Cerrar");
+  await page.waitForTimeout(300);
+  ok("Al cerrar la hoja en el editor, el foco vuelve al texto", await page.evaluate(() => document.activeElement && document.activeElement.id === "editor"));
+  await page.waitForTimeout(900);
+
   // --- Lector ---
   await page.goto(URL + `#/leer/docs/${docId}`);
   await page.waitForSelector("#reader-content p.punto");
@@ -138,7 +163,9 @@ const tiempoParte = (page, k) => page.$$eval(".sheet .rep-parte", (cs, k) => cs[
   await page.waitForTimeout(400); // el lector guarda en el almacén y repinta
   ok("Desde el lector también se reparte: −30 s a la parte 1", seg(await tiempoParte(page, 0)) === seg(tp) - 30);
   const g2 = await page.evaluate((id) => window.__atril.store.get("docs", id), docId);
-  ok("…y se guarda en el discurso y el lector se repinta", /\(12 min\)/.test(g2.html) && (await page.textContent("#reader-content h2")).includes("12"), await page.textContent("#reader-content h2"));
+  const versiones = await page.evaluate(async (id) => (await window.__atril.store.all("versiones")).filter((v) => v.docId === id && v.motivo === "Antes de repartir el tiempo").length, docId);
+  ok("Desde el lector se guarda una copia «Antes de repartir el tiempo» (se puede recuperar en Versiones anteriores)", versiones === 1, String(versiones));
+  ok("…y se guarda en el discurso y el lector se repinta", /\(11,5 min\)/.test(g2.html) && (await page.textContent("#reader-content h2")).includes("11,5"), await page.textContent("#reader-content h2"));
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${OUTDIR}/bosquejo-5-lector-reparto.png` });
   await page.click(".sheet >> text=Cerrar");

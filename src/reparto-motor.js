@@ -13,20 +13,35 @@ export const MIN_PARTE = 30;   // una parte no baja de esto
 export const GRANO = 5;        // los repartos automáticos van de 5 en 5 segundos
 
 export const MARCA = /\s*\((\d{1,2}):(\d{2})\)\s*$/;
+// Una marca «(1:30)» fuera de corchetes, esté donde esté (si se escribe detrás de ella, sigue siendo la marca del punto)
+const MARCA_EN = /\s*\((\d{1,2}):(\d{2})\)/g;
+/** Las marcas «(m:ss)» de un texto que no van dentro de [corchetes]: [{index, length, seg}]. */
+export function marcasEn(texto) {
+  const t = String(texto || ""), res = [];
+  let prof = 0, k = 0;
+  for (const m of t.matchAll(MARCA_EN)) {
+    for (; k < m.index; k++) { if (t[k] === "[") prof++; else if (t[k] === "]") prof = Math.max(0, prof - 1); }
+    if (prof === 0 && Number(m[2]) < 60) res.push({ index: m.index, length: m[0].length, seg: Number(m[1]) * 60 + Number(m[2]) });
+  }
+  return res;
+}
 /** m:ss */
 export const fmt = (seg) => { const s = Math.max(0, Math.round(seg)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 /** Segundos de la marca «(1:30)» del final del texto de un punto, o null. */
 export function marcaDe(texto) {
-  const m = MARCA.exec(String(texto || ""));
-  if (!m || Number(m[2]) > 59) return null;
-  return Number(m[1]) * 60 + Number(m[2]);
+  const m = marcasEn(texto);
+  return m.length ? m[m.length - 1].seg : null;
 }
-export const sinMarca = (texto) => String(texto || "").replace(MARCA, "");
+export function sinMarca(texto) {
+  let t = String(texto || "");
+  for (const m of marcasEn(t).reverse()) t = t.slice(0, m.index) + t.slice(m.index + m.length);
+  return t;
+}
 /** Duración (segundos) de un vídeo anunciado en una instrucción: «[Pon el video Las buenas noticias (1:51)]». */
 export function duracionVideo(texto) {
   const t = String(texto || "");
   if (!/\bv[ií]deo\b/i.test(t)) return null;
-  const m = /\(\s*(\d{1,2}):(\d{2})\s*\)/.exec(sinMarca(t));
+  const m = /\(\s*(\d{1,2}):(\d{2})\s*\)/.exec(t);
   return m && Number(m[2]) < 60 ? Number(m[1]) * 60 + Number(m[2]) : null;
 }
 
@@ -98,6 +113,7 @@ export function tiemposDeParte(unidades, total) {
  */
 export function mover(segs, fijo, k, delta, min = MIN_UNIDAD) {
   const n = segs.length;
+  const minDe = (j) => (Array.isArray(min) ? min[j] : min);
   if (fijo[k] || !delta) return null;
   const r = segs.slice();
   const orden = []; for (let i = 1; i < n; i++) { const j = (k + i) % n; if (!fijo[j]) orden.push(j); }
@@ -105,14 +121,14 @@ export function mover(segs, fijo, k, delta, min = MIN_UNIDAD) {
   if (delta > 0) {
     let falta = delta, dado = 0;
     for (const j of orden) {
-      const cabe = Math.max(0, r[j] - min), t = Math.min(falta, cabe);
+      const cabe = Math.max(0, r[j] - minDe(j)), t = Math.min(falta, cabe);
       r[j] -= t; falta -= t; dado += t;
       if (!falta) break;
     }
     if (!dado) return null;
     r[k] += dado;
   } else {
-    const baja = Math.min(-delta, Math.max(0, r[k] - min));
+    const baja = Math.min(-delta, Math.max(0, r[k] - minDe(k)));
     if (!baja) return null;
     r[k] -= baja;
     r[orden[0]] += baja;
@@ -175,7 +191,7 @@ export function unidadesDeRango(bloques, desde, hasta, contar) {
     const u = unidadDeBloque(b.tagName, b.className, texto);
     if (u) {
       res.push({ i, tipo: u.tipo, fijo: u.fijo, seg: u.fijo ? null : marcaDe(texto), palabras: contar(sinMarca(texto)), escritas: 0, pregunta: u.tipo === "pregunta", texto: sinMarca(texto).trim() });
-    } else if (res.length && !/^H[1-4]$/.test(b.tagName) && !(b.classList ? b.classList.contains("versiculo") : /versiculo/.test(b.className || ""))) {
+    } else if (res.length && !/^H[1-4]$/.test(b.tagName) && !/\b(versiculo|instruccion|punto|pregunta)\b/.test(b.className || "")) {
       res[res.length - 1].escritas += contar(texto);
     }
   }

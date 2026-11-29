@@ -1,7 +1,7 @@
 // Reparto del tiempo sobre el texto del discurso (DOM): lee las partes y sus puntos, y escribe los tiempos
 // («(4,5 min)» en el título de la parte y «(1:30)» al final de cada punto). La cuenta está en reparto-motor.js.
 import { contarPalabras, minutosDeTitulo, tituloSinMinutos } from "./tiempo.js";
-import { MARCA, PASO, MIN_PARTE, fmt, mover, repartoIgual, repartoEscrito, reescalar, tiemposDeParte, unidadesDeRango } from "./reparto-motor.js";
+import { marcasEn, PASO, MIN_PARTE, MIN_UNIDAD, fmt, mover, repartoIgual, repartoEscrito, reescalar, tiemposDeParte, unidadesDeRango } from "./reparto-motor.js";
 import { minutosTexto } from "./bosquejo.js";
 
 const ES_TITULO = /^H[1-4]$/;
@@ -17,7 +17,8 @@ export function leerPartes(raiz) {
   });
   return cab.map((c, k) => ({
     h: c.h, titulo: c.titulo, seg: c.seg,
-    unidades: unidadesDeRango(bloques, c.i + 1, k + 1 < cab.length ? cab[k + 1].i : bloques.length, contarPalabras),
+    // Lo que va antes del primer título con minutos cuenta como parte de la primera (igual que en crearPlan)
+    unidades: unidadesDeRango(bloques, k === 0 ? 0 : c.i + 1, k + 1 < cab.length ? cab[k + 1].i : bloques.length, contarPalabras),
     bloques,
   }));
 }
@@ -28,18 +29,26 @@ function ultimoTexto(el) {
   for (let n = w.nextNode(); n; n = w.nextNode()) if (n.data.trim()) u = n;
   return u;
 }
-/** Escribe (o quita, con null) el tiempo «(1:30)» al final de un punto. */
+/** Escribe (o quita, con null) el tiempo «(1:30)» al final de un punto. Si había una marca antigua (aunque se haya escrito detrás), se quita. */
 export function ponerMarca(el, seg) {
-  const n = ultimoTexto(el);
   const marca = seg == null ? "" : ` (${fmt(seg)})`;
-  if (!n) { if (marca) el.append(marca.trim()); return; }
-  n.data = n.data.replace(MARCA, "").replace(/\s+$/, "") + marca;
+  // Se quitan las marcas que haya fuera de corchetes, mirando el texto de todo el bloque
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const nodos = []; let completo = "";
+  for (let n = w.nextNode(); n; n = w.nextNode()) { nodos.push({ n, ini: completo.length }); completo += n.data; }
+  for (const m of marcasEn(completo).reverse()) {
+    const nd = nodos.filter((x) => x.ini <= m.index).pop();
+    if (nd && m.index + m.length <= nd.ini + nd.n.data.length) { const o = m.index - nd.ini; nd.n.data = nd.n.data.slice(0, o) + nd.n.data.slice(o + m.length); }
+  }
+  const n = ultimoTexto(el);
+  if (!n) { if (marca) el.replaceChildren(document.createTextNode(marca.trim())); return; } // punto vacío (solo un <br>)
+  n.data = n.data.replace(/\s+$/, "") + marca;
 }
 /** Cambia los minutos «(N min)» del título de una parte (a pasos de medio minuto: «4,5»). */
 export function ponerMinutosParte(h, seg) {
   const n = ultimoTexto(h);
   const marca = ` (${minutosTexto(seg / 60)} min)`;
-  const limpio = (x) => x.replace(/\s*\(\s*\d{1,3}(?:[.,]\d)?\s*(?:min|mins|minutos?)\.?\s*\)\s*$/i, "").replace(/\s*[—–-]\s*\d{1,3}(?:[.,]\d)?\s*(?:min|mins|minutos?)\.?\s*$/i, "");
+  const limpio = (x) => x.replace(/\s*\(\s*\d{1,3}(?:[.,]\d)?\s*(?:min|mins|minutos?)\.?\s*\)\s*$/i, "").replace(/(?:\s*[—–-]\s*|\s+)\d{1,3}(?:[.,]\d)?\s*(?:min|mins|minutos?)\.?\s*$/i, "");
   if (n) n.data = limpio(n.data).replace(/\s+$/, "") + marca; else h.append(marca.trim());
 }
 
@@ -57,11 +66,14 @@ export function moverPunto(raiz, kp, ku, delta) {
   return true;
 }
 
+/** Lo mínimo que puede durar cada parte: 30 s y, si tiene vídeos o puntos, lo que ocupan (los vídeos enteros y 15 s por punto). */
+export const minimosPartes = (partes) => partes.map((p) => Math.max(MIN_PARTE, p.unidades.reduce((a, u) => a + (u.fijo || MIN_UNIDAD), 0)));
+
 /** Cambia el tiempo de una parte (delta segundos; las demás partes compensan: el total del discurso no cambia). */
 export function moverParteTiempo(raiz, kp, delta) {
   const partes = leerPartes(raiz);
   const segs = partes.map((p) => p.seg);
-  const nuevos = mover(segs, partes.map(() => false), kp, delta, MIN_PARTE);
+  const nuevos = mover(segs, partes.map(() => false), kp, delta, minimosPartes(partes));
   if (!nuevos) return false;
   partes.forEach((p, i) => {
     if (nuevos[i] === p.seg) return;

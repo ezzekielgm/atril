@@ -9,8 +9,8 @@ import { COLORES, LETRAS, claseValida, claseDeFondo, colorDeMark, claseLetraVali
 import { crearPlantilla, repartirMinutos } from "./plantilla.js";
 import { bosquejoAHtml, minutosTexto } from "./bosquejo.js";
 import { STYLE_MAP_BOSQUEJO } from "./estilos-word.js";
-import { leerPartes, moverPunto, moverParteTiempo, repartirPuntos } from "./reparto.js";
-import { PASO, MIN_PARTE, fmt, mover, tiemposDeParte } from "./reparto-motor.js";
+import { leerPartes, moverPunto, moverParteTiempo, repartirPuntos, minimosPartes } from "./reparto.js";
+import { PASO, fmt, mover, tiemposDeParte } from "./reparto-motor.js";
 import { dividirEnTarjetas, nivelDeCorte, partesDelDiscurso, parteDeBloque, estimarPartes } from "./tarjetas.js";
 import { marcarCoincidencias, limpiarCoincidencias, plegarTexto, rangosCoincidencias } from "./buscar.js";
 import { puedeGrabar, crearGrabadora, extensionDe } from "./grabadora.js";
@@ -2008,9 +2008,12 @@ async function abrirReparto(origen) {
   };
   const html = () => (enEditor ? editor.area.innerHTML : raiz.innerHTML);
   const poner = (h) => { if (enEditor) editor.ponerHtml(h); else raiz.innerHTML = h; };
+  let copiaHecha = false;
   const aplicar = async (fn, aviso) => {
     const antes = html();
     if (fn(raiz) === false) { toast("No se puede: no queda de dónde quitar ese tiempo."); return; }
+    // Desde el lector (el editor ya guarda «Antes de editar»): una copia de cómo estaba antes del primer cambio
+    if (!enEditor && !copiaHecha) { copiaHecha = true; await guardarVersion(reader.kind, { ...item, html: antes }, "Antes de repartir el tiempo"); }
     pila.push(antes);
     await guardar();
     pintar();
@@ -2034,7 +2037,7 @@ async function abrirReparto(origen) {
             const n = Math.max(1, Math.round(total / 60));
             item.target = n;
             if (enEditor) { editor.markDirty(); editor.pintarTiempo(); }
-            else { await store.put(reader.kind, item); reader.item = item; reader.buildPlan(); }
+            else { const f = (await store.get(reader.kind, reader.id)) || item; f.target = n; item = f; await store.put(reader.kind, f); reader.item = f; reader.buildPlan(); }
             pintar();
           })));
       }
@@ -2049,13 +2052,13 @@ async function abrirReparto(origen) {
       partes.forEach((p, kp) => {
         const { segs, sobra } = tiemposDeParte(p.unidades, p.seg);
         const segsPartes = partes.map((x) => x.seg);
-        const fijoP = partes.map(() => false);
+        const fijoP = partes.map(() => false), minP = minimosPartes(partes);
         const card = el("div", { class: "rep-parte" });
         card.append(el("div", { class: "rep-cab" },
           el("span", { class: "rep-nombre", text: p.titulo || `Parte ${kp + 1}` }),
-          paso("−", `Medio minuto menos para ${p.titulo}`, () => aplicar((r) => moverParteTiempo(r, kp, -PASO)), !!mover(segsPartes, fijoP, kp, -PASO, MIN_PARTE)),
+          paso("−", `Medio minuto menos para ${p.titulo}`, () => aplicar((r) => moverParteTiempo(r, kp, -PASO)), !!mover(segsPartes, fijoP, kp, -PASO, minP)),
           el("span", { class: "rep-tiempo", text: fmt(p.seg) }),
-          paso("+", `Medio minuto más para ${p.titulo}`, () => aplicar((r) => moverParteTiempo(r, kp, PASO)), !!mover(segsPartes, fijoP, kp, PASO, MIN_PARTE))));
+          paso("+", `Medio minuto más para ${p.titulo}`, () => aplicar((r) => moverParteTiempo(r, kp, PASO)), !!mover(segsPartes, fijoP, kp, PASO, minP))));
         if (p.unidades.length) {
           card.append(el("div", { class: "rep-barra", "aria-hidden": "true" }, p.unidades.map((u, i) => el("i", { class: u.fijo ? "vid" : u.pregunta ? "pre" : "", style: `width:${(segs[i] / Math.max(1, segs.reduce((a, b) => a + b, 0))) * 100}%` }))));
           p.unidades.forEach((u, ku) => {
@@ -2085,7 +2088,7 @@ async function abrirReparto(origen) {
     el("p", { class: "small-print", text: "Toca − o + para mover 30 segundos: lo que das a uno se lo quitas a los siguientes y el total no cambia. Los vídeos tienen su duración fija. «auto» = lo que queda de la parte, a partes iguales." }),
     cuerpo,
     el("div", { class: "actions" }, el("button", { class: "action plain", text: "Cerrar", onclick: () => closeSheet() })),
-  ]);
+  ], { onClose: () => { if (enEditor) setTimeout(() => editor.area.focus({ preventScroll: true }), 0); } });
   pintar();
 }
 

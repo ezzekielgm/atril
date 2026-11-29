@@ -6,7 +6,7 @@ import JSZip from "jszip";
 import mammoth from "mammoth";
 import { parsearBosquejo, bosquejoAHtml, dividirFrases, enMinusculas } from "../src/bosquejo.js";
 import { buscarCitas } from "../src/biblia.js";
-import { ajustar, tiemposDeParte, mover, repartoIgual, repartoEscrito, reescalar, marcaDe, duracionVideo, unidadDeBloque, unidadesDeRango, fmt, PASO } from "../src/reparto-motor.js";
+import { ajustar, tiemposDeParte, mover, repartoIgual, repartoEscrito, reescalar, marcaDe, sinMarca, duracionVideo, unidadDeBloque, unidadesDeRango, fmt, PASO } from "../src/reparto-motor.js";
 import { crearPlan, tiempoPrevisto, contarPalabras } from "../src/tiempo.js";
 import { buildDocx } from "../src/docx-export.js";
 import { STYLE_MAP_BOSQUEJO } from "../src/estilos-word.js";
@@ -54,6 +54,21 @@ prueba("Una demostración «[… (3 mins.)]» dentro de corchetes no es una part
 prueba("Sin partes con minutos: se crea como texto", parsearBosquejo("Solo unas notas sueltas.").partes.length === 0 && bosquejoAHtml("Solo unas notas sueltas.").html.includes("punto"));
 prueba("El HTML se escapa", bosquejoAHtml("X (1 min.) <b>hola</b> & más.").html.includes("&lt;b&gt;hola&lt;/b&gt; &amp; más."));
 prueba("Las frases no se cortan en «párr. 6» ni dentro de corchetes", dividirFrases("Uno [Pon el vídeo A. Los sucesos (1:51)]. Dos (w13 15/9 28 párr. 6). Tres.").length === 3);
+
+// Fallos que encontró la revisión independiente
+{
+  const una = parsearBosquejo("PRIMERA PARTE (4 mins.) Idea uno (Sl 23:1) SEGUNDA PARTE AQUÍ (3 mins.) Otra idea.");
+  prueba("Todo en una línea: la frase que acaba en «)» sin punto no se mete en el título siguiente", una.partes.length === 2 && una.partes[1].titulo === "SEGUNDA PARTE AQUÍ" && una.partes[0].bloques[0].texto === "Idea uno (Sl 23:1)", JSON.stringify(una.partes.map((p) => [p.titulo, p.bloques.map((b) => b.texto)])));
+  const dos = parsearBosquejo("PRIMERA PARTE (4 mins.) Idea uno (w21.03 12 párr. 4) SEGUNDA PARTE AQUÍ (3 mins.) Otra idea.");
+  prueba("…tampoco con una referencia a una publicación", dos.partes[1].titulo === "SEGUNDA PARTE AQUÍ" && dos.partes[0].bloques[0].texto.endsWith("párr. 4)"));
+  prueba("Marcas «(m:ss)» fuera de corchetes: la última cuenta, aunque se escriba detrás", marcaDe("Idea. (1:45) y algo más") === 105 && sinMarca("Idea. (1:45) y algo más") === "Idea. y algo más" && marcaDe("[Pon el vídeo X (2:05)].") === null);
+  const us = unidadesDeRango([
+    { tagName: "P", className: "punto", textContent: "Idea" }, { tagName: "P", className: "instruccion", textContent: "[lee Juan 3:16]" }, { tagName: "P", className: "", textContent: "uno dos tres" },
+  ], 0, 3, contarPalabras);
+  prueba("Una instrucción de «leer» aparte no cuenta como texto escrito por él", us.length === 1 && us[0].escritas === 3, String(us[0] && us[0].escritas));
+  const mm = mover([60, 30], [false, false], 0, 30, [60, 90]);
+  prueba("Una parte no baja de lo que ocupan sus vídeos y puntos (mínimos por elemento)", mm === null || mm[1] >= 90, JSON.stringify(mm));
+}
 
 // ---------- 3. Reparto del tiempo ----------
 const u = (n, extra = {}) => Array.from({ length: n }, () => ({ fijo: null, seg: null, palabras: 20, escritas: 0, ...extra }));

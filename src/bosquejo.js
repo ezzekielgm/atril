@@ -13,7 +13,8 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const MAYUS = "A-ZÁÉÍÓÚÜÑ";
 const MARCA_PARTE = /\(\s*(\d{1,3}(?:[.,]\d)?)\s*(?:mins?|minutos?)\.?\s*\)/gi;
 // Una racha de palabras en mayúsculas justo antes de «(N mins.)» (sin puntos dentro: un punto cierra la frase anterior)
-const TITULO = new RegExp(`((?:[¿¡"“«(]?[${MAYUS}0-9][${MAYUS}0-9'’"”»?!,;:()\\-–—/]*\\s+)*[¿¡"“«(]?[${MAYUS}0-9][${MAYUS}0-9'’"”»?!,;:()\\-–—/]*)\\s*$`);
+// (sin «:», «(» ni «)»: «(Sl 23:1) TÍTULO» y «párr. 4) TÍTULO» no deben meter el final de la frase anterior en el título)
+const TITULO = new RegExp(`((?:[¿¡"“«]?[${MAYUS}0-9][${MAYUS}0-9'’"”»?!,;\\-–—/]*\\s+)*[¿¡"“«]?[${MAYUS}0-9][${MAYUS}0-9'’"”»?!,;\\-–—/]*)\\s*$`);
 
 const normalizar = (t) => String(t || "").replace(/\r\n?/g, "\n").replace(/[  ​]/g, " ").replace(/[ \t]+/g, " ");
 
