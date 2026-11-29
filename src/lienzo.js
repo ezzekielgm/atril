@@ -44,7 +44,12 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
   const color = { b: "negro", r: "amarillo" };
   const grosor = { b: GROSORES.b[1], r: GROSORES.r[1] };
   const NS = "http://www.w3.org/2000/svg";
-  let lapizVisto = false;
+  // «Solo lápiz»: el dedo (y la palma apoyada) no pintan, solo mueven la hoja. Se activa solo la primera vez que se ve un lápiz en este
+  // aparato y se recuerda; se puede cambiar con el botón. (Antes se perdía al cerrar el lienzo: la mano apoyada antes del lápiz pintaba.)
+  const ls = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+  let lapizVisto = ls.get("atril.lapizVisto") === "1";
+  let soloLapiz = ls.get("atril.lienzoSoloLapiz") != null ? ls.get("atril.lienzoSoloLapiz") === "1" : lapizVisto;
+  let ultimaPresion = null;
   let cambios = false;
   let modo = conTexto && modoInicial === "texto" ? "texto" : "tinta";
 
@@ -72,6 +77,9 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
     btn({ class: "lz-txt", onclick: () => masEspacio() }, "Más espacio"),
     btn({ class: "lz-txt", onclick: () => limpiar() }, "Borrar todo"),
     alQuitar ? btn({ class: "lz-txt lz-peligro", onclick: () => quitar() }, "Quitar dibujo") : null);
+  const bSolo = btn({ class: "lz-txt lz-solo", title: "El dedo y la palma de la mano no pintan: solo mueven la hoja", onclick: () => { soloLapiz = !soloLapiz; ls.set("atril.lienzoSoloLapiz", soloLapiz ? "1" : "0"); pintarSolo(); } }, "Solo lápiz");
+  const bDiag = btn({ class: "lz-txt", title: "Enseña en pantalla qué entrega el lápiz (para contárselo a Ezequiel)", onclick: () => alternarDiag() }, "Diagnóstico");
+  acciones.append(bSolo, bDiag);
   const modos = conTexto ? h("div", { class: "lz-grupo lz-modo", role: "group", "aria-label": "Qué hace el lápiz" },
     btn({ "data-m": "texto", title: "El iPad pasa a letra lo que escribes" }, icono("aa") + "<span>A texto</span>"),
     btn({ "data-m": "tinta", title: "Se queda escrito a mano, como un dibujo" }, icono("pluma") + "<span>A mano</span>")) : null;
@@ -115,6 +123,43 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
     pintarModo();
     if (alCambiarModo) alCambiarModo(modo);
   });
+
+  function pintarSolo() { bSolo.setAttribute("aria-pressed", String(soloLapiz)); hoja.classList.toggle("solo-lapiz", soloLapiz); }
+
+  // ---------- Diagnóstico: qué entrega el lápiz, en pantalla (para que se pueda mandar una captura) ----------
+  const diag = { on: false, lineas: [], cuenta: { down: 0, move: 0, up: 0, cancel: 0, lost: 0, agrupados: 0, ignorados: 0 }, caja: null, ultimoMove: 0 };
+  const hora = () => { const d = new Date(); return `${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}.${String(d.getMilliseconds()).padStart(3, "0")}`; };
+  const f = (v, n = 2) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(n) : "—");
+  function datosPuntero(e) {
+    return `${e.pointerType} #${e.pointerId}${e.isPrimary ? "" : " (no principal)"} presión ${f(e.pressure)} · inclinación ${f(e.tiltX, 0)}°/${f(e.tiltY, 0)}° · altitud ${f(e.altitudeAngle)} · acimut ${f(e.azimuthAngle)} · contacto ${f(e.width, 1)}×${f(e.height, 1)} · botones ${e.buttons}`;
+  }
+  function logDiag(tipo, texto) {
+    if (!diag.on) return;
+    diag.lineas.push(`${hora()} ${tipo} ${texto}`);
+    if (diag.lineas.length > 14) diag.lineas.shift();
+    pintarDiag();
+  }
+  function pintarDiag() {
+    if (!diag.on || !diag.caja) return;
+    const c = diag.cuenta;
+    diag.caja.textContent = [
+      `DIAGNÓSTICO · solo lápiz: ${soloLapiz ? "sí" : "no"} · lápiz visto: ${lapizVisto ? "sí" : "no"} · modo: ${modo} · herramienta: ${herramienta}`,
+      `down ${c.down} · move ${c.move} (agrupados: ${c.agrupados}) · up ${c.up} · CANCEL ${c.cancel} · perdido ${c.lost} · ignorados ${c.ignorados}`,
+      `trazos ${trazos.length} · puntos del último ${trazos.length ? trazos[trazos.length - 1].p.length / 3 : 0} · ${devicePixelRatio}x · ${navigator.maxTouchPoints} toques`,
+      ...diag.lineas,
+    ].join("\n");
+  }
+  function alternarDiag() {
+    diag.on = !diag.on;
+    bDiag.setAttribute("aria-pressed", String(diag.on));
+    if (diag.on) {
+      diag.caja = h("pre", { class: "lz-diag", "aria-live": "off" });
+      const copiar = btn({ class: "lz-diag-copiar", onclick: async () => { try { await navigator.clipboard.writeText(diag.caja.textContent); copiar.textContent = "Copiado"; } catch { copiar.textContent = "No se pudo copiar"; } setTimeout(() => { copiar.textContent = "Copiar"; }, 1500); } }, "Copiar");
+      diag.envoltorio = h("div", { class: "lz-diag-caja" }, diag.caja, copiar);
+      raiz.append(diag.envoltorio);
+      pintarDiag();
+    } else { if (diag.envoltorio) diag.envoltorio.remove(); diag.caja = diag.envoltorio = null; }
+  }
 
   // ---------- Pintar ----------
   const orden = (lista) => [...lista.filter((t) => t.h === "r"), ...lista.filter((t) => t.h !== "r")];
@@ -189,7 +234,7 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
   function anadir(e) {
     const [x0, y0] = punto(e);
     const x = Math.round(Math.min(ANCHO, Math.max(0, x0)) * 10) / 10, y = Math.round(Math.min(H, Math.max(0, y0)) * 10) / 10;
-    const pr = actual.q ? Math.round((e.pressure || 0.5) * 100) : 50;
+    const pr = actual.q ? Math.round(presionDe(e) * 100) : 50;
     const antes = traz.n();
     const nuevos = traz.anadir(x, y, pr);
     if (traz.n() > antes) actual.p.push(x, y, pr);
@@ -211,19 +256,40 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
     }
     pintarTrazos();
   }
+  // Un trazo que no es del lápiz (dedo, palma) se descarta del todo si llega el lápiz: el lápiz siempre tiene prioridad
+  function descartarActual() {
+    if (herramienta === "g") { if (borrados && borrados.length) { for (const { i, t } of [...borrados].reverse()) trazos.splice(i, 0, t); pintarTrazos(); } borrados = null; }
+    actual = null; traz = null; activo = null; ultimaPresion = null;
+    limpiarVivo();
+  }
+  const presionDe = (e) => {
+    // Un lápiz puede dar presión 0 al empezar: se usa la anterior (o una media) y no se deja de pintar
+    if (e.pressure > 0) { ultimaPresion = e.pressure; return e.pressure; }
+    return ultimaPresion != null ? ultimaPresion : 0.4;
+  };
   svg.addEventListener("pointerdown", (e) => {
-    if (modo === "texto") return; // «A texto»: escribe el iPad en la hoja de texto
-    if (e.pointerType === "pen" && !lapizVisto) { lapizVisto = true; hoja.classList.add("con-lapiz"); }
-    if (e.pointerType === "touch" && lapizVisto) {
-      // Con lápiz, el dedo mueve la hoja (a mano: el svg no deja desplazar para que el lápiz no se corte nunca)
+    diag.cuenta.down++;
+    if (modo === "texto") { logDiag("down", `ignorado (modo «A texto») ${datosPuntero(e)}`); diag.cuenta.ignorados++; return; } // escribe el iPad en la hoja de texto
+    if (e.pointerType === "pen") {
+      if (!lapizVisto) { lapizVisto = true; ls.set("atril.lapizVisto", "1"); if (ls.get("atril.lienzoSoloLapiz") == null) soloLapiz = true; pintarSolo(); }
+      hoja.classList.add("con-lapiz");
+      // Con la mano apoyada, el dedo o la palma pueden haber empezado un trazo antes: el lápiz manda
+      if (activo != null && activo !== e.pointerId) { logDiag("down", `el lápiz sustituye al trazo #${activo}`); descartarActual(); }
+      dedo = null;
+    }
+    if (e.pointerType === "touch" && soloLapiz) {
+      // Con «solo lápiz», el dedo mueve la hoja a mano (el svg no deja desplazar para que el lápiz no se corte nunca)
       if (!dedo) { dedo = { id: e.pointerId, y: e.clientY, top: hoja.scrollTop }; try { svg.setPointerCapture(e.pointerId); } catch {} }
+      diag.cuenta.ignorados++; logDiag("down", `dedo: mueve la hoja, no pinta ${datosPuntero(e)}`);
       return;
     }
-    if (activo || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (activo != null || (e.pointerType === "mouse" && e.button !== 0)) { diag.cuenta.ignorados++; logDiag("down", `ignorado (ya hay un trazo) ${datosPuntero(e)}`); return; }
     e.preventDefault();
     try { svg.setPointerCapture(e.pointerId); } catch {}
     activo = e.pointerId;
+    logDiag("down", datosPuntero(e));
     if (herramienta === "g") { borrados = []; borrarEn(e); return; }
+    ultimaPresion = null;
     actual = { c: color[herramienta], h: herramienta, s: grosor[herramienta], q: e.pointerType === "pen" ? 1 : 0, p: [] };
     traz = crearTrazador(actual);
     prepararVivo();
@@ -236,11 +302,15 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
     e.preventDefault();
     const evs = typeof e.getCoalescedEvents === "function" ? e.getCoalescedEvents() : [];
     const lista = evs.length ? evs : [e];
+    diag.cuenta.move++; diag.cuenta.agrupados += lista.length;
+    if (diag.on && e.timeStamp - diag.ultimoMove > 400) { diag.ultimoMove = e.timeStamp; logDiag("move", `${datosPuntero(e)} · ${lista.length} puntos agrupados`); } else if (diag.on && diag.cuenta.move % 15 === 0) pintarDiag();
     if (herramienta === "g") { for (const x of lista) borrarEn(x); return; }
     for (const x of lista) anadir(x);
     pintarCola();
   });
   const fin = (e) => {
+    if (e.type === "pointercancel") { diag.cuenta.cancel++; logDiag("CANCEL", `${datosPuntero(e)} — el sistema ha cancelado el toque${e.pointerId === activo ? " (el trazo se guarda tal como iba)" : ""}`); }
+    else { diag.cuenta.up++; if (e.pointerId === activo) logDiag("up", datosPuntero(e)); }
     if (dedo && e.pointerId === dedo.id) { dedo = null; return; }
     if (e.pointerId !== activo) return;
     activo = null;
@@ -271,14 +341,17 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
   };
   svg.addEventListener("pointerup", fin);
   svg.addEventListener("pointercancel", fin);
+  // Solo se apunta (no se cierra el trazo: si se pierde la captura, los movimientos siguen llegando)
+  svg.addEventListener("lostpointercapture", (e) => { if (e.pointerId === activo) { diag.cuenta.lost++; logDiag("perdido", `se perdió la captura de #${e.pointerId} a mitad de trazo`); } });
   // El lápiz no desplaza la hoja ni activa «Escribir a mano» del iPad
   svg.addEventListener("touchstart", (e) => {
     if (modo === "texto") return;
-    if ([...e.changedTouches].some((t) => t.touchType === "stylus") || !lapizVisto) e.preventDefault();
+    if (diag.on) for (const t of e.changedTouches) logDiag("touch", `touchType ${t.touchType} · fuerza ${f(t.force)} · radio ${f(t.radiusX, 1)}×${f(t.radiusY, 1)} · altitud ${f(t.altitudeAngle)}`);
+    if ([...e.changedTouches].some((t) => t.touchType === "stylus") || !soloLapiz) e.preventDefault();
   }, { passive: false });
   svg.addEventListener("touchmove", (e) => {
     if (modo === "texto") return;
-    if ([...e.changedTouches].some((t) => t.touchType === "stylus") || !lapizVisto) e.preventDefault();
+    if ([...e.changedTouches].some((t) => t.touchType === "stylus") || !soloLapiz) e.preventDefault();
   }, { passive: false });
 
   // ---------- Deshacer, rehacer y demás ----------
@@ -366,5 +439,6 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
   pintarHerramientas();
   pintarTrazos();
   pintarModo();
+  pintarSolo();
   return { cerrar };
 }

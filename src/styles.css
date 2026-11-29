@@ -1996,3 +1996,9 @@ html:not(.ancho) .reader-tools .rg-ayuda .tool-mas { grid-row: 1 / -1; }
 .rep-resp { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
 .rep-resp .label { flex: 1; min-width: 0; margin: 0; }
 .rep-mini { min-height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--accent); font: 650 14px var(--ui); }
+
+/* ---------- Lienzo: «Solo lápiz» y diagnóstico del lápiz ---------- */
+.lz-grupo .lz-solo[aria-pressed="true"] { background: var(--accent-vivo); color: var(--on-vivo); }
+.lz-diag-caja { position: fixed; right: 10px; bottom: 54px; z-index: 5; max-width: min(640px, calc(100vw - 20px)); background: rgba(17, 24, 39, .93); color: #e5e7eb; border-radius: 10px; padding: 8px 10px; box-shadow: 0 4px 18px rgba(0,0,0,.35); pointer-events: none; }
+.lz-diag { margin: 0; font: 11px/1.35 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lz-diag-copiar { pointer-events: auto; margin-top: 6px; min-height: 36px; padding: 0 14px; border-radius: 8px; border: 0; background: #e5e7eb; color: #111827; font: 650 13px var(--ui); }

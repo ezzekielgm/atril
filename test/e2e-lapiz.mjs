@@ -143,6 +143,59 @@ async function sesion(viewport, nombre) {
   await ctx.close();
 }
 
+// ============ Lo que contó Ezequiel (29/11): el lápiz «solo si pongo la punta de cierta manera», la mano apoyada pinta, se corta ============
+{
+  const { ctx, page } = await sesion({ width: 1080, height: 810 });
+  const caja = await page.$eval(".lienzo .lz-svg", (s) => { const r = s.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width }; });
+  const ev = (tipo, o) => page.evaluate(({ tipo, o, caja }) => {
+    const svg = document.querySelector(".lienzo .lz-svg");
+    const e = new PointerEvent(tipo, { pointerId: o.id, pointerType: o.tipo, clientX: caja.x + o.x, clientY: caja.y + o.y, bubbles: true, cancelable: true, isPrimary: true, button: 0, buttons: tipo === "pointerup" ? 0 : 1 });
+    Object.defineProperty(e, "pressure", { value: o.p ?? 0.4 });
+    for (const k of ["tiltX", "tiltY", "altitudeAngle", "azimuthAngle"]) if (o[k] != null) Object.defineProperty(e, k, { value: o[k] });
+    svg.dispatchEvent(e);
+  }, { tipo, o, caja });
+  const trazos = () => page.$$eval(".lienzo .lz-svg g:not(.lz-pauta) path", (ps) => ps.length);
+  ok("Al principio el botón «Solo lápiz» está apagado (sin lápiz visto, el dedo pinta)", (await page.getAttribute(".lienzo .lz-solo", "aria-pressed")) === "false");
+  // La palma toca primero (como toque) y empieza un trazo; después llega el lápiz: el lápiz manda y la palma se descarta
+  await ev("pointerdown", { id: 3, tipo: "touch", x: 500, y: 300 }); await ev("pointermove", { id: 3, tipo: "touch", x: 520, y: 330 });
+  for (let i = 0; i < 12; i++) await ev(i ? "pointermove" : "pointerdown", { id: 9, tipo: "pen", x: 100 + i * 6, y: 100 + (i % 3) * 2, p: i === 0 ? 0 : 0.35 }); // presión 0 al empezar
+  await ev("pointerup", { id: 9, tipo: "pen", x: 172, y: 102 });
+  await ev("pointerup", { id: 3, tipo: "touch", x: 520, y: 330 });
+  const pintado = await page.$$eval(".lienzo .lz-svg g:not(.lz-pauta) path", (ps) => ps.map((p) => ({ d: p.getAttribute("d"), w: Number(p.getAttribute("stroke-width")) })));
+  ok("Con la palma ya apoyada, el lápiz empieza igualmente su trazo; el de la palma no queda", pintado.length >= 1 && pintado.every((x) => parseFloat(x.d.slice(1)) < 200), JSON.stringify(pintado).slice(0, 120));
+  ok("Presión 0 al empezar (algunos lápices): no sale ancho raro ni NaN", pintado.every((x) => x.w > 0.5 && x.w < 2 && !/NaN/.test(x.d)), String(pintado[0] && pintado[0].w));
+  ok("Al ver el lápiz, «Solo lápiz» se enciende solo y se recuerda para la próxima vez", (await page.getAttribute(".lienzo .lz-solo", "aria-pressed")) === "true" && (await page.evaluate(() => localStorage.getItem("atril.lapizVisto"))) === "1");
+  // Ahora la palma no pinta: mueve la hoja
+  const antes = (await trazos());
+  await ev("pointerdown", { id: 4, tipo: "touch", x: 600, y: 300 }); await ev("pointermove", { id: 4, tipo: "touch", x: 600, y: 250 }); await ev("pointerup", { id: 4, tipo: "touch", x: 600, y: 250 });
+  ok("Con «Solo lápiz», un dedo o la palma no pintan", (await trazos()) === antes);
+  // Cancelar el toque a mitad (el sistema, Escribir a mano…): el trazo se guarda y el siguiente se puede escribir
+  for (let i = 0; i < 8; i++) await ev(i ? "pointermove" : "pointerdown", { id: 10, tipo: "pen", x: 100 + i * 5, y: 200 });
+  await ev("pointercancel", { id: 10, tipo: "pen", x: 135, y: 200 });
+  ok("Si el sistema cancela el toque, el trazo se guarda tal como iba", (await trazos()) === antes + 1);
+  for (let i = 0; i < 8; i++) await ev(i ? "pointermove" : "pointerdown", { id: 11, tipo: "pen", x: 100 + i * 5, y: 260 });
+  await ev("pointerup", { id: 11, tipo: "pen", x: 135, y: 260 });
+  ok("…y el siguiente trazo con el lápiz se puede escribir (no se queda atascado)", (await trazos()) === antes + 2);
+  // «Solo lápiz» apagado: el dedo vuelve a pintar
+  await page.click(".lienzo .lz-solo");
+  await ev("pointerdown", { id: 5, tipo: "touch", x: 300, y: 400 }); await ev("pointermove", { id: 5, tipo: "touch", x: 330, y: 410 }); await ev("pointermove", { id: 5, tipo: "touch", x: 360, y: 400 }); await ev("pointerup", { id: 5, tipo: "touch", x: 360, y: 400 });
+  ok("Apagando «Solo lápiz», el dedo vuelve a pintar", (await trazos()) === antes + 3);
+  await page.click(".lienzo .lz-solo");
+  // Diagnóstico
+  await page.click(".lienzo >> text=Diagnóstico");
+  await ev("pointerdown", { id: 12, tipo: "pen", x: 100, y: 300, p: 0.31, tiltX: 20, tiltY: -10, altitudeAngle: 0.9, azimuthAngle: 2.1 });
+  await ev("pointermove", { id: 12, tipo: "pen", x: 130, y: 300, p: 0.5, tiltX: 20, tiltY: -10, altitudeAngle: 0.9 });
+  await ev("pointerup", { id: 12, tipo: "pen", x: 130, y: 300 });
+  await ev("pointerdown", { id: 6, tipo: "touch", x: 700, y: 300 }); await ev("pointerup", { id: 6, tipo: "touch", x: 700, y: 300 });
+  const d = await page.textContent(".lz-diag");
+  ok("El diagnóstico enseña tipo de puntero, presión, inclinación y altitud de cada toque", /pen #12/.test(d) && /presión 0\.31/.test(d) && /inclinación 20°\/-10°/.test(d) && /altitud 0\.90/.test(d), d.split("\n").slice(0, 6).join(" ¦ "));
+  ok("…cuenta los toques, los cancelados y los ignorados, y dice por qué se ignora uno", /CANCEL 1/.test(d) && /ignorados [1-9]/.test(d) && /dedo: mueve la hoja, no pinta/.test(d));
+  ok("…y se puede copiar para mandarlo", await page.isVisible(".lz-diag-caja >> text=Copiar"));
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${OUTDIR}/lapiz-diagnostico.png` });
+  await ctx.close();
+}
+
 await browser.close();
 ok("Sin errores en la consola", errors.length === 0, errors.slice(0, 3).join(" | "));
 const fallos = results.filter((r) => !r.pass);
