@@ -1,7 +1,7 @@
 // Reparto del tiempo sobre el texto del discurso (DOM): lee las partes y sus puntos, y escribe los tiempos
 // («(4,5 min)» en el título de la parte y «(1:30)» al final de cada punto). La cuenta está en reparto-motor.js.
 import { contarPalabras, minutosDeTitulo, tituloSinMinutos } from "./tiempo.js";
-import { marcasEn, PASO, MIN_PARTE, MIN_UNIDAD, fmt, mover, repartoIgual, repartoEscrito, reescalar, tiemposDeParte, unidadesDeRango } from "./reparto-motor.js";
+import { marcasEn, maxSinHablar, PASO, MIN_PARTE, MIN_UNIDAD, fmt, mover, repartoIgual, repartoEscrito, reescalar, tiemposDeParte, unidadesDeRango } from "./reparto-motor.js";
 import { minutosTexto } from "./bosquejo.js";
 
 const ES_TITULO = /^H[1-4]$/;
@@ -123,6 +123,8 @@ export function fijarTiempoPunto(raiz, kp, ku, seg) {
   if (!u) return null;
   seg = Math.max(5, Math.round(seg));
   if (u.tipo === "publico") {
+    // No puede llevarse más de lo que le cabe a la parte (sin dejar sin tiempo a lo demás)
+    seg = Math.max(5, Math.min(seg, maxSinHablar(p.unidades, p.seg, ku), 999 * 60));
     ponerMarca(bloqueDe(p, u), seg);
     normalizarPartes(raiz);
     return seg;
@@ -161,8 +163,11 @@ export function quitarSinHablar(raiz, kp, ku) {
   const u = p && p.unidades[ku];
   if (!u || u.tipo !== "publico") return false;
   bloqueDe(p, u).remove();
+  normalizarPartes(raiz);
   return true;
 }
+/** El bloque tras el que se pone algo para una pregunta o punto: pasado su versículo pegado debajo, si lo tiene. */
+const trasVersiculos = (b) => { let x = b; while (x.nextElementSibling && x.nextElementSibling.classList.contains("versiculo")) x = x.nextElementSibling; return x; };
 /** Bloque «No hablo yo» (p.publico) con su texto y tiempo. */
 export function crearSinHablar(texto, seg) {
   const b = document.createElement("p");
@@ -175,8 +180,10 @@ export function anadirSinHablar(raiz, kp, ku, texto, seg) {
   const partes = leerPartes(raiz);
   const p = partes[kp];
   if (!p) return false;
+  seg = Math.min(Math.round(seg), maxSinHablar(p.unidades, p.seg), 999 * 60);
+  if (seg < 5) return false; // no cabe: la parte ya está llena
   const b = crearSinHablar(texto, seg);
-  if (ku != null && p.unidades[ku]) bloqueDe(p, p.unidades[ku]).after(b);
+  if (ku != null && p.unidades[ku]) trasVersiculos(bloqueDe(p, p.unidades[ku])).after(b);
   else {
     const sig = partes[kp + 1];
     if (sig) sig.h.before(b); else raiz.append(b);
@@ -187,8 +194,15 @@ export function anadirSinHablar(raiz, kp, ku, texto, seg) {
 /** Detrás de cada pregunta que aún no tiene respuestas, un bloque «Respuestas del público». Devuelve cuántos ha puesto. */
 export function anadirRespuestas(raiz, seg) {
   let n = 0;
-  for (const p of leerPartes(raiz)) for (const u of p.unidades) {
-    if (u.pregunta && !u.conRespuestas) { bloqueDe(p, u).after(crearSinHablar("Respuestas del público", seg)); n++; }
+  for (const p of leerPartes(raiz)) {
+    let sobra = maxSinHablar(p.unidades, p.seg); // lo que aún cabe en esta parte
+    for (const u of p.unidades) {
+      if (!u.pregunta || u.conRespuestas) continue;
+      const t = Math.min(seg, sobra);
+      if (t < 5) break; // ya no cabe más en esta parte
+      trasVersiculos(bloqueDe(p, u)).after(crearSinHablar("Respuestas del público", t));
+      sobra -= t; n++;
+    }
   }
   if (n) normalizarPartes(raiz);
   return n;

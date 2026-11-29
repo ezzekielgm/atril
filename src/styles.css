@@ -1995,7 +1995,7 @@ html:not(.ancho) .reader-tools .rg-ayuda .tool-mas { grid-row: 1 / -1; }
 .rep-herr { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
 .rep-resp { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
 .rep-resp .label { flex: 1; min-width: 0; margin: 0; }
-.rep-mini { min-height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--accent); font: 650 14px var(--ui); }
+.rep-mini { min-height: 44px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--accent); font: 650 14px var(--ui); }
 
 /* ---------- Lienzo: «Solo lápiz» y diagnóstico del lápiz ---------- */
 .lz-grupo .lz-solo[aria-pressed="true"] { background: var(--accent-vivo); color: var(--on-vivo); }

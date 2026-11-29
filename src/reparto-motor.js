@@ -13,9 +13,9 @@ export const MIN_PARTE = 30;   // una parte no baja de esto
 export const SEG_PUBLICO = 60; // lo que dura un bloque «No hablo yo» sin tiempo escrito
 export const GRANO = 5;        // los repartos automáticos van de 5 en 5 segundos
 
-export const MARCA = /\s*\((\d{1,2}):(\d{2})\)\s*$/;
+export const MARCA = /\s*\((\d{1,3}):(\d{2})\)\s*$/;
 // Una marca «(1:30)» fuera de corchetes, esté donde esté (si se escribe detrás de ella, sigue siendo la marca del punto)
-const MARCA_EN = /\s*\((\d{1,2}):(\d{2})\)/g;
+const MARCA_EN = /\s*\((\d{1,3}):(\d{2})\)/g;
 /** Las marcas «(m:ss)» de un texto que no van dentro de [corchetes]: [{index, length, seg}]. */
 export function marcasEn(texto) {
   const t = String(texto || ""), res = [];
@@ -196,7 +196,8 @@ export function unidadesDeRango(bloques, desde, hasta, contar) {
     const b = bloques[i], texto = b.textContent || "";
     const u = unidadDeBloque(b.tagName, b.className, texto);
     if (u) {
-      const sig = bloques[i + 1];
+      let sig = bloques[i + 1]; // lo que va detrás de la pregunta, sin contar un versículo pegado debajo
+      for (let k = i + 1; sig && /\bversiculo\b/.test(sig.className || ""); ) sig = bloques[++k];
       res.push({ i, tipo: u.tipo, fijo: u.fijo, seg: u.fijo ? null : marcaDe(texto), palabras: contar(sinMarca(texto)), escritas: 0, pregunta: u.tipo === "pregunta",
         conRespuestas: u.tipo === "pregunta" && !!sig && /\bpublico\b/.test(sig.className || ""), texto: sinMarca(texto).trim() });
     } else if (res.length && !/^H[1-4]$/.test(b.tagName) && !/\b(versiculo|instruccion|punto|pregunta|publico)\b/.test(b.className || "")) {
@@ -220,4 +221,10 @@ export function parsearTiempo(texto) {
 }
 
 /** Lo que no habla él en una parte o en todo el discurso: la suma de los vídeos y bloques «No hablo yo». unidades: las de unidadesDeRango. */
+/** Lo más que puede durar un tiempo «No hablo yo» dentro de una parte de `total` segundos: lo que queda sin los demás fijos y sin 15 s para cada punto suyo. */
+export function maxSinHablar(unidades, total, indice = -1) {
+  const otrosFijos = unidades.reduce((a, u, i) => a + (i !== indice && u.fijo ? u.fijo : 0), 0);
+  const hablan = unidades.filter((u, i) => i !== indice && !u.fijo).length;
+  return Math.max(0, total - otrosFijos - hablan * MIN_UNIDAD);
+}
 export const sinHablar = (unidades) => unidades.reduce((a, u) => a + (u.tipo === "video" || u.tipo === "publico" ? u.fijo || 0 : 0), 0);

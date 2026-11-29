@@ -10,7 +10,7 @@ import { crearPlantilla, repartirMinutos } from "./plantilla.js";
 import { bosquejoAHtml, minutosTexto } from "./bosquejo.js";
 import { STYLE_MAP_BOSQUEJO } from "./estilos-word.js";
 import { normalizarPartes, leerPartes, moverPunto, moverParteTiempo, repartirPuntos, minimosPartes, fijarTiempoParte, fijarTiempoPunto, marcarSinHablar, marcarHablo, quitarSinHablar, anadirSinHablar, anadirRespuestas, crearSinHablar } from "./reparto.js";
-import { PASO, fmt, mover, tiemposDeParte, parsearTiempo, sinHablar } from "./reparto-motor.js";
+import { PASO, fmt, mover, tiemposDeParte, parsearTiempo, sinHablar, maxSinHablar } from "./reparto-motor.js";
 import { dividirEnTarjetas, nivelDeCorte, partesDelDiscurso, parteDeBloque, estimarPartes } from "./tarjetas.js";
 import { marcarCoincidencias, limpiarCoincidencias, plegarTexto, rangosCoincidencias } from "./buscar.js";
 import { puedeGrabar, crearGrabadora, extensionDe } from "./grabadora.js";
@@ -2138,8 +2138,8 @@ async function abrirReparto(origen) {
             if (u.tipo === "video") fila.append(el("span", { class: "rep-tiempo" }, fmt(segs[ku]), el("span", { class: "rep-auto", text: "fijo" })), el("span", { class: "rep-hueco" }));
             else if (sinH) fila.append(
               paso("−", "Medio minuto menos de este bloque", () => aplicar((r) => fijarTiempoPunto(r, kp, ku, Math.max(30, segs[ku] - PASO))), segs[ku] > 30),
-              tiempoEditable(segs[ku], u.texto || "este bloque", (n) => aplicar((r) => fijarTiempoPunto(r, kp, ku, n)), el("span", { class: "rep-auto", text: "fijo" })),
-              paso("+", "Medio minuto más de este bloque", () => aplicar((r) => fijarTiempoPunto(r, kp, ku, segs[ku] + PASO)), true), menuFila);
+              tiempoEditable(segs[ku], u.texto || "este bloque", (n) => aplicar((r) => { const q = fijarTiempoPunto(r, kp, ku, n); avisoSiNoCabe(n, q, "el bloque"); }), el("span", { class: "rep-auto", text: "fijo" })),
+              paso("+", "Medio minuto más de este bloque", () => aplicar((r) => { const q = fijarTiempoPunto(r, kp, ku, segs[ku] + PASO); avisoSiNoCabe(segs[ku] + PASO, q, "el bloque"); }), segs[ku] + PASO <= maxSinHablar(p.unidades, p.seg, ku)), menuFila);
             else fila.append(
               paso("−", `Medio minuto menos para este punto`, () => aplicar((r) => moverPunto(r, kp, ku, -PASO)), !!mover(segs, fijoU, ku, -PASO)),
               tiempoEditable(segs[ku], u.texto || "este punto", (n) => aplicar((r) => { const q = fijarTiempoPunto(r, kp, ku, n); avisoSiNoCabe(n, q, "el punto"); }), el("span", { class: "rep-auto", text: u.seg == null ? "auto" : "" })),
@@ -2153,7 +2153,10 @@ async function abrirReparto(origen) {
             boton("Esta parte según lo escrito", () => aplicar((r) => repartirPuntos(r, kp, "escrito") > 0 || false)),
             boton("+ No hablo yo", () => { forma = { kp, ku: null }; menuAbierto = null; pintar(); })));
           if (forma && forma.kp === kp && forma.ku == null) card.append(formaSinHablar(kp, null));
-          if (sobra) card.append(el("p", { class: "rep-sobra", text: sobra > 0 ? `Sobran ${fmt(sobra)} en esta parte: «Esta parte por igual» lo reparte.` : `Te pasas ${fmt(-sobra)} en esta parte: «Esta parte por igual» lo ajusta.` }));
+          const hablan = p.unidades.some((x) => !x.fijo);
+          if (sobra) card.append(el("p", { class: "rep-sobra", text: !hablan
+            ? (sobra > 0 ? `Sobran ${fmt(sobra)} en esta parte: no hay puntos tuyos en los que repartirlos. Cambia el tiempo de la parte o el de los bloques.` : `Te pasas ${fmt(-sobra)} en esta parte: acorta los bloques o alarga la parte.`)
+            : (sobra > 0 ? `Sobran ${fmt(sobra)} en esta parte: «Esta parte por igual» lo reparte.` : `Te pasas ${fmt(-sobra)} en esta parte: «Esta parte por igual» lo ajusta.`) }));
         } else {
           card.append(el("p", { class: "small-print", text: "Esta parte no tiene puntos del bosquejo; solo se puede cambiar su tiempo." }),
             el("div", { class: "rep-herr" }, boton("+ No hablo yo", () => { forma = { kp, ku: null }; menuAbierto = null; pintar(); })));
@@ -2994,7 +2997,7 @@ function decorarBosquejo(root) {
     for (let n = w.nextNode(); n; n = w.nextNode()) if (n.data.trim()) nodos.push(n);
     if (!nodos.length) continue;
     const ult = nodos[nodos.length - 1];
-    const marca = /\s*\((\d{1,2}):(\d{2})\)\s*$/.exec(ult.data);
+    const marca = /\s*\((\d{1,3}):(\d{2})\)\s*$/.exec(ult.data);
     const intervalo = p.classList.contains("instruccion") || p.classList.contains("publico") ? /(\((?:[a-z]{1,4}\d{2}(?:\.\d{2})?)\s[^)]*\))/gi : /(\[[^\]]{2,}\]|\((?:[a-z]{1,4}\d{2}(?:\.\d{2})?)\s[^)]*\))/gi;
     for (const n of nodos) {
       const texto = n === ult && marca ? n.data.slice(0, marca.index) : n.data;
@@ -3100,7 +3103,7 @@ const reader = {
     if (!item) { toast("Ese documento ya no existe."); throw new Error("no existe"); }
     // El cronómetro era de otro discurso: se guarda ese ensayo y se empieza de cero
     if ((timer.running || timer.elapsed) && timer.docKey !== kind + "/" + id) timer.reset({ otroDoc: true });
-    this.kind = kind; this.id = id; this.item = item; this.filtro = "todo"; this.savedScroll = null;
+    this.kind = kind; this.id = id; this.item = item; this.filtro = "todo"; this.savedScroll = null; this.silenciosHechos = new Set(); this.silencio = null;
     this.conteo = null; this.partesCache = null;
     const title = item.title || htmlToText(item.html).split("\n")[0].slice(0, 60) || "Sin título";
     $("#reader-title").textContent = title;
@@ -3148,6 +3151,7 @@ const reader = {
   /** Vuelve a pintar el documento tras cambiarlo desde el lector, sin moverse de donde se estaba leyendo. */
   repintar(item) {
     this.item = item;
+    this.silenciosHechos = new Set(); this.silencio = null; // los bloques pudieron cambiar de sitio
     this.conteo = null; this.partesCache = null;
     mantenerSitio(this.scrollEl, this.contentEl, () => this.pintarContenido(item.html));
     if (voz.activo && voz.motor) voz.motor.reindexar();
@@ -3349,13 +3353,28 @@ const reader = {
   actualizarSilencio() {
     const plan = this.plan;
     if (!plan || !plan.silencios || !plan.silencios.size || !(timer.running || timer.elapsed > 0)) { this.silencio = null; return null; }
-    const b = this.bloqueActual();
+    if (timer.ms() < (this.silT || 0) - 1000) this.silenciosHechos = new Set(); // el cronómetro volvió a cero
+    this.silT = timer.ms();
+    const sc = this.scrollEl;
+    const alFinal = sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 4; // al final del texto la línea de lectura ya no llega al último bloque
+    const b = alFinal ? this.contentEl.children.length - 1 : this.bloqueActual();
     const s = b != null ? plan.silencios.get(b) : null;
     if (!s) { this.silencio = null; return null; }
+    if (this.silenciosHechos && this.silenciosHechos.has(b)) { // ya se esperó en este bloque: no se vuelve a esperar, y el texto lo cruza deprisa
+      if (!this.silencio || this.silencio.bloque !== b || this.silencio.seg) this.silencio = { bloque: b, t0: 0, seg: 0, etiqueta: s.etiqueta };
+      return this.silencio;
+    }
     if (!this.silencio || this.silencio.bloque !== b) this.silencio = { bloque: b, t0: timer.ms(), seg: s.seg, etiqueta: s.etiqueta };
     return this.silencio;
   },
-  silencioRestante() { const s = this.silencio; return s ? Math.max(0, s.seg - (timer.ms() - s.t0) / 1000) : 0; },
+  /** Lo que queda de espera en el bloque «No hablo yo» actual; al llegar a cero se apunta como hecho (si vuelves atrás con el dedo, no se espera otra vez). */
+  silencioRestante() {
+    const s = this.silencio;
+    if (!s) return 0;
+    const r = Math.max(0, s.seg - (timer.ms() - s.t0) / 1000);
+    if (r <= 0) (this.silenciosHechos ||= new Set()).add(s.bloque);
+    return r;
+  },
 
   /** Bloque de «Duración del discurso» del panel Texto y tiempo. */
   timeGroup() {
@@ -4096,11 +4115,13 @@ const presentar = {
     // En un bloque «No hablo yo» el texto espera lo que dura (respuestas, vídeo…) y sigue solo al acabar
     if (t - (a.silencioT || 0) > 250) { a.silencioT = t; reader.actualizarSilencio(); }
     const enSilencio = !!reader.silencio && reader.silencioRestante() > 0;
+    // Pasada la espera, el texto cruza el bloque deprisa (si no, iría a la velocidad de las palabras habladas y se quedaría atrás)
+    const cruza = !!reader.silencio && !enSilencio;
     const mover = timer.running && settings.presDesplazar !== false && !voz.activo && !a.tocando && t > a.esperaHasta && $("#overlay").hidden && !enSilencio;
     if (mover) {
       if (t - a.medido > 1000) this.autoMedir();
       if (Math.abs(sc.scrollTop - a.pos) > 3) a.pos = sc.scrollTop; // lo ha movido la persona o el tamaño de letra
-      a.pos += (a.pxPorPalabra * a.wpm / 60) * dt;
+      a.pos += (a.pxPorPalabra * a.wpm / 60) * dt * (cruza ? 12 : 1);
       sc.scrollTop = a.pos;
     } else a.pos = sc.scrollTop;
     a.raf = requestAnimationFrame((x) => this.autoPaso(x));

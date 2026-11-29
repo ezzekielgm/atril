@@ -82,6 +82,28 @@ export function crearPlan(bloques, objetivoMin) {
       const dur = sec.tFin - sec.tInicio;
       if (us.length) hayPuntos = true;
       if (!us.length) { tramos.push({ palabraInicio: sec.palabraInicio, palabraFin: sec.palabraFin, tInicio: sec.tInicio, tFin: sec.tFin }); return; }
+      if (!us.some((u) => !u.fijo)) {
+        // Una parte con solo bloques «No hablo yo» y texto libre: cada bloque con su tiempo y el resto del tiempo, repartido entre el texto según sus palabras
+        const piezas = [];
+        let cur = sec.palabraInicio;
+        us.forEach((u, j) => {
+          const fin = Math.min(sec.palabraFin, u.i + 1 < inicio.length ? inicio[u.i + 1] : sec.palabraFin); // el bloque acaba donde empieza el siguiente
+          if (inicio[u.i] > cur) piezas.push({ pi: cur, pf: inicio[u.i], fijo: null });
+          piezas.push({ pi: inicio[u.i], pf: fin, fijo: u.fijo });
+          cur = fin;
+        });
+        if (sec.palabraFin > cur) piezas.push({ pi: cur, pf: sec.palabraFin, fijo: null });
+        const fijosTot = piezas.reduce((a, x) => a + (x.fijo || 0), 0);
+        const palTexto = Math.max(1, piezas.filter((x) => !x.fijo).reduce((a, x) => a + (x.pf - x.pi), 0));
+        let t0 = sec.tInicio;
+        for (const x of piezas) {
+          const d = x.fijo != null ? x.fijo : Math.max(0, dur - fijosTot) * ((x.pf - x.pi) / palTexto);
+          tramos.push({ palabraInicio: x.pi, palabraFin: x.pf, tInicio: t0, tFin: t0 + d });
+          t0 += d;
+        }
+        hayPuntos = true;
+        return;
+      }
       const { segs } = tiemposDeParte(us, dur);
       const suma = segs.reduce((a, b) => a + b, 0) || 1;
       let tt = sec.tInicio;

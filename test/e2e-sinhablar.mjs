@@ -66,6 +66,24 @@ const s3 = await pos();
 ok("Cuando acaba el tiempo del bloque, el texto sigue solo", s3 - s2 > 3, `${s2} → ${s3}`);
 await page.screenshot({ path: `${OUTDIR}/sinhablar-presentar.png` });
 
+// --- Un bloque ya esperado no se espera otra vez, y el último bloque del texto también cuenta ---
+await page.goto(URL + "#/leer/docs/sh");
+await page.waitForSelector("#reader-content p.publico");
+await page.evaluate(() => {
+  const r = window.__atril.reader, b = r.contentEl.querySelector("p.publico");
+  r.silenciosHechos = new Set([[...r.contentEl.children].indexOf(b)]);
+  const sc = r.scrollEl, y = sc.getBoundingClientRect().top + sc.getBoundingClientRect().height * 0.33;
+  sc.scrollTop += b.getBoundingClientRect().top - y + 2;
+});
+await page.waitForTimeout(400);
+ok("Al volver con el dedo a un bloque ya esperado no se espera otra vez (queda 0:00)", await page.evaluate(() => { const r = window.__atril.reader; r.actualizarSilencio(); return r.silencioRestante() === 0; }));
+await page.evaluate(async (html) => { await window.__atril.store.put("docs", { id: "fin", title: "Acaba en respuestas", html: html + '<p class="publico">Final (0:12)</p>', created: 1, updated: 1, target: 8 }); }, HTML);
+await page.goto(URL + "#/leer/docs/fin");
+await page.waitForSelector("#reader-content p.publico");
+await page.evaluate(() => { window.__atril.timer.toggle(); const sc = window.__atril.reader.scrollEl; sc.scrollTop = sc.scrollHeight; });
+await page.waitForTimeout(800);
+ok("Si el texto acaba en un bloque «No hablo yo», al llegar al final también se cuenta atrás", await page.evaluate(() => { const r = window.__atril.reader; r.actualizarSilencio(); return !!r.silencio && r.silencio.etiqueta === "Final" && r.silencioRestante() > 0; }));
+await page.evaluate(() => window.__atril.timer.toggle());
 // --- Tiempo estimado del editor: suma lo que no hablas ---
 await page.goto(URL + "#/editar/docs/sh");
 await page.waitForSelector("#editor p.publico");
@@ -81,6 +99,25 @@ await page.fill('.sheet input[aria-label^="Cuánto dura"]', "1:30");
 await page.click(".sheet .action.primary");
 const ins = await page.evaluate(() => { const ps = [...document.querySelectorAll("#editor p.publico")]; return { n: ps.length, primero: ps[0].textContent, despuesDelPrimerPunto: document.querySelector("#editor p.punto").nextElementSibling.classList.contains("publico") }; });
 ok("Insertar «Tiempo sin hablar» pone el bloque detrás del párrafo del cursor, con su tiempo", ins.n === 2 && ins.primero === "Vídeo (1:30)" && ins.despuesDelPrimerPunto, JSON.stringify(ins));
+
+// --- Hoja de reparto: un bloque «No hablo yo» no puede desbordar la parte; quitar un bloque reajusta ---
+await page.goto(URL + "#/editar/docs/sh");
+await page.waitForSelector("#editor p.publico");
+await page.click('[data-rtab="discurso"]'); await page.click('[data-cmd="reparto"]'); await page.waitForSelector(".sheet .rep-parte");
+const filaPub = page.locator(".sheet .rep-parte").first().locator(".rep-fila.rep-sin").first();
+await filaPub.locator(".rep-editable").click();
+await page.fill(".sheet .rep-input", "99 min");
+await page.press(".sheet .rep-input", "Enter");
+const sm = (x) => { const m = /^(\d+):(\d\d)/.exec(x); return Number(m[1]) * 60 + Number(m[2]); };
+const filas = await page.$$eval(".sheet .rep-parte", (cs) => [...cs[0].querySelectorAll(".rep-fila")].map((f) => f.querySelector(".rep-tiempo").firstChild.textContent));
+const parteSeg = sm(await page.textContent(".sheet .rep-parte >> nth=0 >> .rep-cab .rep-tiempo"));
+ok("«99 min» en un bloque «No hablo yo» se queda en lo que cabe: los puntos conservan al menos 0:15 y la parte suma lo suyo", filas.map(sm).reduce((a, b) => a + b, 0) === parteSeg && Math.min(...filas.map(sm)) >= 15, filas.join(" "));
+await page.click(".sheet >> text=Deshacer");
+await page.locator(".sheet .rep-parte").first().locator(".rep-fila.rep-sin").first().locator(".rep-mas").click();
+await page.click(".sheet .rep-opcion >> text=Quitar este bloque");
+const filas2 = await page.$$eval(".sheet .rep-parte", (cs) => [...cs[0].querySelectorAll(".rep-fila")].map((f) => f.querySelector(".rep-tiempo").firstChild.textContent));
+ok("Quitar un bloque «No hablo yo» reajusta la parte (la suma de filas sigue siendo el tiempo de la parte, sin «sobran»)", filas2.map(sm).reduce((a, b) => a + b, 0) === parteSeg && (await page.locator(".sheet .rep-parte").first().locator(".rep-sobra").count()) === 0, filas2.join(" "));
+await page.click(".sheet >> text=Cerrar");
 
 // --- Word de ida y vuelta (con el módulo, sin navegador) lo cubre test/bosquejo.test.mjs ---
 await browser.close();

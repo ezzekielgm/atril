@@ -6,7 +6,7 @@ import JSZip from "jszip";
 import mammoth from "mammoth";
 import { parsearBosquejo, bosquejoAHtml, dividirFrases, enMinusculas } from "../src/bosquejo.js";
 import { buscarCitas } from "../src/biblia.js";
-import { parsearTiempo, sinHablar, ajustar, tiemposDeParte, mover, repartoIgual, repartoEscrito, reescalar, marcaDe, sinMarca, duracionVideo, unidadDeBloque, unidadesDeRango, fmt, PASO } from "../src/reparto-motor.js";
+import { maxSinHablar, parsearTiempo, sinHablar, ajustar, tiemposDeParte, mover, repartoIgual, repartoEscrito, reescalar, marcaDe, sinMarca, duracionVideo, unidadDeBloque, unidadesDeRango, fmt, PASO } from "../src/reparto-motor.js";
 import { crearPlan, tiempoPrevisto, contarPalabras } from "../src/tiempo.js";
 import { buildDocx } from "../src/docx-export.js";
 import { STYLE_MAP_BOSQUEJO } from "../src/estilos-word.js";
@@ -107,6 +107,15 @@ prueba("Las frases no se cortan en «párr. 6» ni dentro de corchetes", dividir
   const bl2 = [{ tagName: "H2", className: "", textContent: "A (5 min)" }, ...bl];
   const plan = crearPlan(bl2, 5);
   prueba("El plan sabe lo que no hablas (noHablaSeg, palabras y bloques)", plan.noHablaSeg === 120 && plan.silencios.size === 1 && plan.silencios.get(2).seg === 120 && plan.palabrasNoHabla > 0, JSON.stringify([...plan.silencios.entries()]));
+  prueba("Un tiempo de 100 minutos o más se lee igual que se escribe", marcaDe("Respuestas (100:00)") === 6000 && marcaDe("X (999:30)") === 59970);
+  const bv = [{ tagName: "P", className: "pregunta", textContent: "¿Qué piensas?" }, { tagName: "BLOCKQUOTE", className: "versiculo", textContent: "Texto bíblico (Sl 1:1)" }, { tagName: "P", className: "publico", textContent: "Respuestas (1:00)" }];
+  prueba("Una pregunta con un versículo pegado debajo y luego sus respuestas sigue contando como «con respuestas»", unidadesDeRango(bv, 0, 3, contarPalabras)[0].conRespuestas === true);
+  const us3 = [{ fijo: null }, { fijo: null }, { fijo: 60, tipo: "publico" }];
+  prueba("Un bloque «No hablo yo» no puede llevarse la parte entera: deja 15 s a cada punto suyo", maxSinHablar(us3, 600, 2) === 570 && maxSinHablar([{ fijo: 60 }, { fijo: 100 }], 600, 0) === 500 && maxSinHablar([{ fijo: null }, { fijo: null }], 20, -1) === 0);
+  const lib = [{ tagName: "H2", className: "", textContent: "A (5 min)" }, { tagName: "P", className: "", textContent: "uno dos tres cuatro cinco seis siete ocho nueve diez" }, { tagName: "P", className: "publico", textContent: "Respuestas (2:00)" }, { tagName: "P", className: "", textContent: "once doce trece catorce quince seis siete ocho nueve diez" }];
+  const pl = crearPlan(lib, 5);
+  const ini = pl.inicioBloque[2], fin = pl.inicioBloque[3];
+  prueba("Parte sin puntos suyos: el bloque «No hablo yo» dura sus 2:00 en el plan y el resto del tiempo va al texto", pl.tramos && Math.abs(tiempoPrevisto(pl, fin) - tiempoPrevisto(pl, ini) - 120) < 1 && Math.abs(tiempoPrevisto(pl, pl.totalPalabras) - 300) < 1, `${tiempoPrevisto(pl, ini)} -> ${tiempoPrevisto(pl, fin)}`);
   // Word de ida y vuelta
   const blob = await buildDocx("x", '<h2>A (5 min)</h2><p class="pregunta">¿Qué piensas?</p><p class="publico">Respuestas del público (2:00)</p><p class="punto">Idea (1:00)</p>', { datos: null });
   const res = await mammoth.convertToHtml({ buffer: Buffer.from(await blob.arrayBuffer()) }, { styleMap: STYLE_MAP_BOSQUEJO });
