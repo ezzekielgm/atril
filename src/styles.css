@@ -1960,3 +1960,39 @@ html:not(.ancho) .reader-tools .rg-ayuda .tool-mas { grid-row: 1 / -1; }
 /* «Seguir mi voz» es experimental: lo dice en pequeño en su botón de la cinta del lector */
 .reader-tools #reader-voz .exp { display: block; font-size: 10px; font-weight: 600; color: var(--muted); line-height: 1; }
 #view-reader.cinta-plegada #reader-voz .exp { display: none; }
+
+/* ---------- Bosquejo: puntos, preguntas al público e instrucciones (p.punto, p.pregunta, p.instruccion) ---------- */
+.doc-content p.punto, .doc-content p.pregunta, .doc-content p.instruccion {
+  margin: .6em 0 .25em; padding: .1em 0 .1em .7em; border-left: 3px solid var(--accent-vivo); border-radius: 2px;
+}
+.doc-content p.pregunta { border-left-color: var(--acento-calido); font-style: italic; }
+.doc-content p.instruccion { border-left-color: var(--muted); background: var(--accent-soft); border-radius: 0 8px 8px 0; padding-top: .25em; padding-bottom: .25em; }
+.doc-content .instr { background: var(--accent-soft); border-radius: 5px; padding: 0 .3em; font-size: .94em; }
+.doc-content .pub { color: var(--muted); font-size: .86em; }
+/* El hueco para escribir debajo de cada punto: en el editor se ve (línea de puntos); al leer y presentar no ocupa sitio */
+#editor p.punto + p:has(> br:only-child) { min-height: 1.7em; border-bottom: 1px dashed var(--border); margin-bottom: .6em; }
+#view-reader .doc-content p.punto + p:has(> br:only-child) { display: none; }
+
+/* ---------- Reparto del tiempo (hoja) ---------- */
+.rep-resumen { margin: 0 0 10px; font-weight: 650; }
+.rep-parte { border: 1px solid var(--border); border-radius: 14px; background: var(--bg); padding: 10px 12px; margin: 0 0 12px; }
+.rep-cab { display: flex; align-items: center; gap: 8px; }
+.rep-nombre { flex: 1; min-width: 0; font: 700 16px/1.25 var(--ui); overflow-wrap: anywhere; }
+.rep-tiempo { font: 700 17px/1 var(--ui); font-variant-numeric: tabular-nums; min-width: 3.4em; text-align: center; }
+.rep-paso { min-width: 44px; min-height: 44px; border-radius: 10px; border: 1px solid var(--border); background: var(--desk); color: var(--accent); font: 700 20px/1 var(--ui); }
+.rep-paso:disabled { opacity: .35; }
+.rep-barra { height: 8px; border-radius: 4px; background: var(--border); margin: 8px 0; overflow: hidden; display: flex; }
+.rep-barra i { display: block; height: 100%; background: var(--accent-vivo); border-right: 1px solid var(--bg); }
+.rep-barra i.pre { background: var(--acento-calido); }
+.rep-barra i.vid { background: var(--muted); }
+.rep-fila { display: flex; align-items: center; gap: 6px; padding: 4px 0; border-top: 1px solid var(--border); }
+.rep-fila .rep-tipo { flex: none; font: 650 11px/1 var(--ui); text-transform: uppercase; letter-spacing: .03em; color: var(--muted); width: 6.2em; }
+.rep-fila .rep-texto { flex: 1; min-width: 0; font-size: 14px; line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.rep-fila .rep-tiempo { font-size: 15px; }
+.rep-fila .rep-auto { font: 500 11px var(--ui); color: var(--muted); display: block; text-align: center; }
+.rep-fila .rep-paso { min-width: 44px; }
+.rep-sobra { margin: 6px 0 0; font-size: 13px; color: var(--danger); }
+.rep-herr { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.rep-resp { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
+.rep-resp .label { flex: 1; min-width: 0; margin: 0; }
+.rep-mini { min-height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--accent); font: 650 14px var(--ui); }

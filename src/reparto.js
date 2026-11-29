@@ -1,0 +1,94 @@
+// Reparto del tiempo sobre el texto del discurso (DOM): lee las partes y sus puntos, y escribe los tiempos
+// («(4,5 min)» en el título de la parte y «(1:30)» al final de cada punto). La cuenta está en reparto-motor.js.
+import { contarPalabras, minutosDeTitulo, tituloSinMinutos } from "./tiempo.js";
+import { MARCA, PASO, MIN_PARTE, fmt, mover, repartoIgual, repartoEscrito, reescalar, tiemposDeParte, unidadesDeRango } from "./reparto-motor.js";
+import { minutosTexto } from "./bosquejo.js";
+
+const ES_TITULO = /^H[1-4]$/;
+
+/** Las partes con minutos en el título y sus puntos: [{h, titulo, seg, unidades}]. */
+export function leerPartes(raiz) {
+  const bloques = [...raiz.children];
+  const cab = [];
+  bloques.forEach((b, i) => {
+    if (!ES_TITULO.test(b.tagName)) return;
+    const min = minutosDeTitulo(b.textContent);
+    if (min) cab.push({ i, h: b, titulo: tituloSinMinutos(b.textContent), seg: Math.round(min * 60) });
+  });
+  return cab.map((c, k) => ({
+    h: c.h, titulo: c.titulo, seg: c.seg,
+    unidades: unidadesDeRango(bloques, c.i + 1, k + 1 < cab.length ? cab[k + 1].i : bloques.length, contarPalabras),
+    bloques,
+  }));
+}
+
+function ultimoTexto(el) {
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let u = null;
+  for (let n = w.nextNode(); n; n = w.nextNode()) if (n.data.trim()) u = n;
+  return u;
+}
+/** Escribe (o quita, con null) el tiempo «(1:30)» al final de un punto. */
+export function ponerMarca(el, seg) {
+  const n = ultimoTexto(el);
+  const marca = seg == null ? "" : ` (${fmt(seg)})`;
+  if (!n) { if (marca) el.append(marca.trim()); return; }
+  n.data = n.data.replace(MARCA, "").replace(/\s+$/, "") + marca;
+}
+/** Cambia los minutos «(N min)» del título de una parte (a pasos de medio minuto: «4,5»). */
+export function ponerMinutosParte(h, seg) {
+  const n = ultimoTexto(h);
+  const marca = ` (${minutosTexto(seg / 60)} min)`;
+  const limpio = (x) => x.replace(/\s*\(\s*\d{1,3}(?:[.,]\d)?\s*(?:min|mins|minutos?)\.?\s*\)\s*$/i, "").replace(/\s*[—–-]\s*\d{1,3}(?:[.,]\d)?\s*(?:min|mins|minutos?)\.?\s*$/i, "");
+  if (n) n.data = limpio(n.data).replace(/\s+$/, "") + marca; else h.append(marca.trim());
+}
+
+const escribirUnidades = (p, segs) => p.unidades.forEach((u, i) => { if (!u.fijo) ponerMarca(bloqueDe(p, u), segs[i]); });
+const bloqueDe = (p, u) => p.bloques[u.i];
+
+/** Cambia el tiempo de un punto (delta segundos, el resto de la parte compensa). Devuelve false si no se puede. */
+export function moverPunto(raiz, kp, ku, delta) {
+  const p = leerPartes(raiz)[kp];
+  if (!p) return false;
+  const { segs } = tiemposDeParte(p.unidades, p.seg);
+  const nuevos = mover(segs, p.unidades.map((u) => !!u.fijo), ku, delta);
+  if (!nuevos) return false;
+  escribirUnidades(p, nuevos);
+  return true;
+}
+
+/** Cambia el tiempo de una parte (delta segundos; las demás partes compensan: el total del discurso no cambia). */
+export function moverParteTiempo(raiz, kp, delta) {
+  const partes = leerPartes(raiz);
+  const segs = partes.map((p) => p.seg);
+  const nuevos = mover(segs, partes.map(() => false), kp, delta, MIN_PARTE);
+  if (!nuevos) return false;
+  partes.forEach((p, i) => {
+    if (nuevos[i] === p.seg) return;
+    ponerMinutosParte(p.h, nuevos[i]);
+    const nu = reescalar(p.unidades, p.seg, nuevos[i]);
+    if (nu) escribirUnidades(p, nu);
+  });
+  return true;
+}
+
+/** «Repartir por igual» o «Según lo que he escrito» en una parte (kp) o en todas (null). */
+export function repartirPuntos(raiz, kp, modo, { respuesta = 0 } = {}) {
+  const partes = leerPartes(raiz);
+  let cambios = 0;
+  partes.forEach((p, i) => {
+    if (kp != null && kp !== i) return;
+    if (!p.unidades.some((u) => !u.fijo)) return;
+    const f = modo === "escrito" ? repartoEscrito : repartoIgual;
+    escribirUnidades(p, f(p.unidades, p.seg, { respuesta }));
+    cambios++;
+  });
+  return cambios;
+}
+
+/** Quita los tiempos de los puntos de una parte (vuelven a ser «automáticos»). */
+export function quitarMarcas(raiz) {
+  for (const p of leerPartes(raiz)) p.unidades.forEach((u) => { if (u.seg != null) ponerMarca(bloqueDe(p, u), null); });
+}
+
+export { PASO, fmt };

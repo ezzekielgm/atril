@@ -20,7 +20,7 @@ const LIBROS = [
   [16, ["Nehemías", "Neh"]],
   [17, ["Ester", "Est"]],
   [18, ["Job"]],
-  [19, ["Salmos", "Salmo", "Sal"]],
+  [19, ["Salmos", "Salmo", "Sal", "Sl"]],
   [20, ["Proverbios", "Prov", "Pr"]],
   [21, ["Eclesiastés", "Ecl", "Ec"]],
   [22, ["El Cantar de los Cantares", "Cantar de los Cantares", "Cantares", "Cant"]],

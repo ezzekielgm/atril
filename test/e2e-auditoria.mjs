@@ -42,7 +42,7 @@ const DISCURSO = `<h1>Prueba</h1><h2>Introducción (2 min)</h2>${parrafos(3)}<h2
   const doc = await crear(page, "docs", { title: "Prueba", html: DISCURSO, target: 8 });
   await ir(page, `#/leer/docs/${doc.id}`, "reader");
   const nombres = await page.$$eval(".reader-tools .tool .lbl", (xs) => xs.filter((x) => x.offsetParent).map((x) => x.textContent));
-  ok("La cinta del lector: Presentar · Practicar · Leer · Documento (a petición de Ezequiel, como Word)", nombres.join(",") === "Presentar,Desplazar,Ensayos,Tarjetas,Seguir mi voz experimental,Esquema,Letra,Buscar,Voy por aquí,Pantalla completa,Editar,Nuevo,Compartir,Dónde lo he dado,Word,PDF,Guía,Más", nombres.join(","));
+  ok("La cinta del lector: Presentar · Practicar · Leer · Documento (a petición de Ezequiel, como Word)", nombres.join(",") === "Presentar,Desplazar,Ensayos,Tarjetas,Seguir mi voz experimental,Esquema,Letra,Buscar,Voy por aquí,Pantalla completa,Editar,Nuevo,Compartir,Reparto del tiempo,Dónde lo he dado,Word,PDF,Guía,Más", nombres.join(","));
   await page.evaluate(() => { const s = document.querySelector("#reader-scroll"); s.scrollTop = (s.scrollHeight - s.clientHeight) * 0.5; });
   await page.waitForTimeout(200);
   await page.click("#reader-presentar");

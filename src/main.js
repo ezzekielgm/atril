@@ -7,6 +7,10 @@ import { crearPlan, tiempoPrevisto, palabraActual, mmss, contarPalabras, minutos
 import { limpiarDibujo, figuraDibujo, svgDibujo } from "./dibujo-svg.js";
 import { COLORES, LETRAS, claseValida, claseDeFondo, colorDeMark, claseLetraValida, claseDeLetra, rgbDe } from "./colores.js";
 import { crearPlantilla, repartirMinutos } from "./plantilla.js";
+import { bosquejoAHtml, minutosTexto } from "./bosquejo.js";
+import { STYLE_MAP_BOSQUEJO } from "./estilos-word.js";
+import { leerPartes, moverPunto, moverParteTiempo, repartirPuntos } from "./reparto.js";
+import { PASO, MIN_PARTE, fmt, mover, tiemposDeParte } from "./reparto-motor.js";
 import { dividirEnTarjetas, nivelDeCorte, partesDelDiscurso, parteDeBloque, estimarPartes } from "./tarjetas.js";
 import { marcarCoincidencias, limpiarCoincidencias, plegarTexto, rangosCoincidencias } from "./buscar.js";
 import { puedeGrabar, crearGrabadora, extensionDe } from "./grabadora.js";
@@ -336,7 +340,7 @@ function cleanNode(node) {
     // Atributos
     const keep = ALLOWED[tag];
     // Párrafos y títulos: alineación y sangría (formato.js); el estilo «text-align» que pone el editor manda
-    const bloque = /^(P|H[1-4])$/.test(tag) ? clasesDeBloque(child.getAttribute("class"), child.style && child.style.textAlign) : null;
+    const bloque = /^(P|H[1-4])$/.test(tag) ? clasesDeBloque(child.getAttribute("class"), child.style && child.style.textAlign, { tipos: tag === "P" }) : null;
     const color = tag === "MARK" ? claseValida(child.getAttribute("class")) || (hasBackground(child) ? claseDeFondo(fondoDe(child)) : "") : "";
     for (const a of [...child.attributes]) if (!keep.includes(a.name.toLowerCase())) child.removeAttribute(a.name);
     if (color) child.className = color;
@@ -491,6 +495,7 @@ const DEFAULTS = {
   grabar: false, tpWpm: 130, pdfSize: 16, pdfMarks: true, markColor: "amarillo", ppm: PALABRAS_POR_MINUTO,
   panel: true, panelEditor: true, presToque: true, presComprobar: true, // panel lateral (lector / editor) y pasar página tocando al presentar
   presDesplazar: true, // al presentar, el texto sube solo mientras corre el cronómetro
+  respuestaSeg: 30, // tiempo que se reserva para las respuestas del público en cada pregunta del bosquejo
   presVoz: false, // al presentar, «Seguir mi voz» (prototipo; solo donde vozDisponible())
 };
 const FS_MIN = 14, FS_MAX = 80;
@@ -1136,6 +1141,8 @@ function loadMammoth() {
 const STYLE_MAP = [
   // Textos bíblicos que Atril pegó debajo de las citas (estilo «Texto bíblico» de docx-export.js)
   "p[style-name='Texto bíblico'] => blockquote.versiculo > p:fresh",
+  // Puntos, preguntas al público e instrucciones de un bosquejo (estilos de docx-export.js)
+  ...STYLE_MAP_BOSQUEJO,
   "p[style-name='Title'] => h1:fresh",
   "p[style-name='Subtitle'] => h2:fresh",
   "p[style-name='Título'] => h1:fresh",
@@ -1782,6 +1789,7 @@ async function newItem(kind, extra = {}) {
 function nuevoDiscurso() {
   actionSheet("Nuevo discurso", [
     { label: "Con plantilla: introducción, puntos y conclusión", icon: "template", run: plantillaDialog },
+    { label: "Desde un bosquejo: pega el bosquejo y se hace por partes", icon: "paste", run: () => bosquejoDialog() },
     { label: "En blanco", icon: "note", run: () => newItem("docs") },
   ]);
 }
@@ -1882,6 +1890,7 @@ async function descargarVoz() {
 function nuevoDocumento() {
   actionSheet("Nuevo documento", [
     { label: "Discurso con plantilla: introducción, puntos y conclusión", icon: "template", run: plantillaDialog },
+    { label: "Discurso desde un bosquejo: pega el bosquejo y se hace por partes", icon: "paste", run: () => bosquejoDialog() },
     { label: "Discurso en blanco", icon: "note", run: () => newItem("docs") },
     { label: "Nota", icon: "edit", run: () => newItem("notes") },
   ]);
@@ -1930,6 +1939,154 @@ function plantillaDialog() {
   ]);
   pintar();
   setTimeout(() => titulo.focus(), 60);
+}
+
+/** Discurso desde un bosquejo: se pega el texto y se hace un discurso por partes (bosquejo.js). `alInsertar(html)`: en el editor, lo mete en el discurso. */
+function bosquejoDialog({ alInsertar = null } = {}) {
+  const area = el("textarea", { class: "versiculo-input", rows: 9, placeholder: "Mantén pulsado aquí y elige «Pegar»", "aria-label": "Bosquejo", autocapitalize: "off", spellcheck: "false" });
+  const titulo = el("input", { type: "text", placeholder: "Título del discurso (opcional)", autocomplete: "off", "aria-label": "Título" });
+  const resumen = el("p", { class: "small-print", "aria-live": "polite" });
+  const crear = el("button", { class: "action primary", text: alInsertar ? "Añadir al discurso" : "Crear el discurso", disabled: true });
+  let r = null;
+  const pintar = () => {
+    const t = area.value.trim();
+    if (!t) { r = null; resumen.textContent = "Pega aquí el bosquejo (con sus títulos «(20 mins.)», puntos, preguntas y citas). Se puede pegar tal cual, con o sin saltos de línea."; crear.disabled = true; return; }
+    r = bosquejoAHtml(t, { titulo: titulo.value });
+    const p = r.partes;
+    resumen.textContent = p.length
+      ? `Veo ${p.length} ${p.length === 1 ? "parte" : "partes"} (${p.map((x) => minutosTxt(x.minutos)).join(" + ")} = ${minutosTxt(r.minutos)} min), ${r.puntos} puntos, ${r.preguntas} preguntas al público y ${r.instrucciones} instrucciones.`
+      : "No veo ninguna parte con minutos, como «TÍTULO (20 mins.)». Se creará como texto normal; luego puedes poner «(5 min)» en los títulos.";
+    crear.disabled = false;
+  };
+  const minutosTxt = (m) => String(Math.round(m * 10) / 10).replace(".", ",");
+  area.addEventListener("input", pintar);
+  titulo.addEventListener("input", pintar);
+  const pegar = async () => {
+    try { const txt = await navigator.clipboard.readText(); if (txt) { area.value = txt; pintar(); return; } } catch {}
+    toast("No puedo leer el portapapeles. Mantén pulsado en el cuadro y elige «Pegar».", { ms: 4500 });
+    area.focus();
+  };
+  crear.addEventListener("click", async () => {
+    pintar();
+    if (!r) return;
+    closeSheet();
+    if (alInsertar) { alInsertar(r.html); return; }
+    const t = titulo.value.trim() || r.titulo;
+    await newItem("docs", { title: t, html: r.html, ...(r.minutos ? { target: Math.round(r.minutos) } : {}) });
+  });
+  openSheet([
+    el("h2", { text: alInsertar ? "Añadir un bosquejo" : "Discurso desde un bosquejo" }),
+    el("div", { class: "actions" }, el("button", { class: "action", html: icon("paste") + "<span>Pegar el bosquejo copiado</span>", onclick: pegar })),
+    area, titulo, resumen,
+    el("p", { class: "small-print", text: "Cada parte queda como un título con sus minutos; cada frase, como un punto con un hueco debajo para escribir lo que vas a decir. Las preguntas, las instrucciones «[…]» y las citas se destacan. Luego repartes el tiempo de cada parte y de cada punto." }),
+    el("div", { class: "actions" }, crear, el("button", { class: "action plain", text: "Cancelar", onclick: () => closeSheet() })),
+  ]);
+  pintar();
+}
+
+/* ============================================================
+   Reparto del tiempo por partes y por puntos (reparto.js, reparto-motor.js)
+   Los minutos de cada parte van en su título «(20 min)» y el tiempo de cada punto al final de su texto «(1:30)»:
+   es solo texto, así que el Word, el lector, los ensayos y «Cómo vas» siguen funcionando igual.
+   ============================================================ */
+const PARTE_VACIA = "Todavía no hay partes con minutos. Pega un bosquejo (Nuevo → Desde un bosquejo) o pon «(5 min)» al final de los títulos de cada parte.";
+async function abrirReparto(origen) {
+  const enEditor = origen === "editor";
+  let item, raiz;
+  if (enEditor) { item = editor.item; raiz = editor.area; }
+  else { item = await store.get(reader.kind, reader.id); if (!item) return; raiz = document.createElement("div"); raiz.innerHTML = item.html || ""; }
+  const pila = []; // lo de antes de cada cambio, para «Deshacer»
+  const cuerpo = el("div");
+  const guardar = async () => {
+    if (enEditor) { editor.markDirty(); editor.pintarTiempo(); editor.lateral.rellenar(); return; }
+    const fresco = (await store.get(reader.kind, reader.id)) || item;
+    fresco.html = sanitize(raiz.innerHTML);
+    fresco.updated = Date.now();
+    item = fresco;
+    await store.put(reader.kind, fresco);
+    reader.repintar(fresco);
+  };
+  const html = () => (enEditor ? editor.area.innerHTML : raiz.innerHTML);
+  const poner = (h) => { if (enEditor) editor.ponerHtml(h); else raiz.innerHTML = h; };
+  const aplicar = async (fn, aviso) => {
+    const antes = html();
+    if (fn(raiz) === false) { toast("No se puede: no queda de dónde quitar ese tiempo."); return; }
+    pila.push(antes);
+    await guardar();
+    pintar();
+    if (aviso) toast(aviso, { ms: 2500 });
+  };
+  const deshacer = async () => { const h = pila.pop(); if (h == null) return; poner(h); await guardar(); pintar(); };
+  const respuesta = () => clamp(Math.round(Number(settings.respuestaSeg) || 0), 0, 300);
+  const boton = (txt, fn, cls = "rep-mini", extra = {}) => el("button", { class: cls, type: "button", text: txt, onclick: fn, ...extra });
+  const paso = (txt, etq, fn, ok) => el("button", { class: "rep-paso", type: "button", text: txt, "aria-label": etq, disabled: ok ? null : "", onclick: fn });
+
+  function pintar() {
+    const partes = leerPartes(raiz);
+    const total = partes.reduce((a, p) => a + p.seg, 0);
+    const nodos = [];
+    if (!partes.length) nodos.push(el("p", { class: "small-print", text: PARTE_VACIA }));
+    else {
+      nodos.push(el("p", { class: "rep-resumen", text: `Total ${fmt(total)} · ${partes.length} ${partes.length === 1 ? "parte" : "partes"}` }));
+      if (Number(item.target) && Math.abs(item.target * 60 - total) >= 30) {
+        nodos.push(el("p", { class: "small-print" }, `El objetivo del discurso es ${item.target} min y las partes suman ${fmt(total)}. `,
+          boton("Poner el objetivo en " + minutosTexto(total / 60) + " min", async () => {
+            const n = Math.max(1, Math.round(total / 60));
+            item.target = n;
+            if (enEditor) { editor.markDirty(); editor.pintarTiempo(); }
+            else { await store.put(reader.kind, item); reader.item = item; reader.buildPlan(); }
+            pintar();
+          })));
+      }
+      nodos.push(el("div", { class: "rep-resp" }, el("span", { class: "label", text: "Respuestas del público, en cada pregunta" }),
+        paso("−", "15 segundos menos de respuestas", () => { settings.respuestaSeg = Math.max(0, respuesta() - 15); saveSettings(); pintar(); }, respuesta() > 0),
+        el("span", { class: "rep-tiempo", text: respuesta() ? fmt(respuesta()) : "—" }),
+        paso("+", "15 segundos más de respuestas", () => { settings.respuestaSeg = Math.min(300, respuesta() + 15); saveSettings(); pintar(); }, respuesta() < 300)));
+      nodos.push(el("div", { class: "rep-herr" },
+        boton("Repartir por igual", () => aplicar((r) => repartirPuntos(r, null, "igual", { respuesta: respuesta() }) > 0 || false, "Puntos repartidos por igual (las preguntas con su tiempo de respuestas)."), "rep-mini", { title: "En cada parte, los puntos a partes iguales; las partes no cambian" }),
+        boton("Según lo que he escrito", () => aplicar((r) => repartirPuntos(r, null, "escrito", { respuesta: respuesta() }) > 0 || false, "Más tiempo donde has escrito más."), "rep-mini", { title: "En cada parte, más tiempo a los puntos con más texto tuyo" }),
+        boton("Deshacer", deshacer, "rep-mini", { disabled: pila.length ? null : "" })));
+      partes.forEach((p, kp) => {
+        const { segs, sobra } = tiemposDeParte(p.unidades, p.seg);
+        const segsPartes = partes.map((x) => x.seg);
+        const fijoP = partes.map(() => false);
+        const card = el("div", { class: "rep-parte" });
+        card.append(el("div", { class: "rep-cab" },
+          el("span", { class: "rep-nombre", text: p.titulo || `Parte ${kp + 1}` }),
+          paso("−", `Medio minuto menos para ${p.titulo}`, () => aplicar((r) => moverParteTiempo(r, kp, -PASO)), !!mover(segsPartes, fijoP, kp, -PASO, MIN_PARTE)),
+          el("span", { class: "rep-tiempo", text: fmt(p.seg) }),
+          paso("+", `Medio minuto más para ${p.titulo}`, () => aplicar((r) => moverParteTiempo(r, kp, PASO)), !!mover(segsPartes, fijoP, kp, PASO, MIN_PARTE))));
+        if (p.unidades.length) {
+          card.append(el("div", { class: "rep-barra", "aria-hidden": "true" }, p.unidades.map((u, i) => el("i", { class: u.fijo ? "vid" : u.pregunta ? "pre" : "", style: `width:${(segs[i] / Math.max(1, segs.reduce((a, b) => a + b, 0))) * 100}%` }))));
+          p.unidades.forEach((u, ku) => {
+            const fijoU = p.unidades.map((x) => !!x.fijo);
+            const fila = el("div", { class: "rep-fila" },
+              el("span", { class: "rep-tipo", text: { punto: "Punto", pregunta: "Pregunta", video: "Vídeo", instruccion: "Hacer" }[u.tipo] }),
+              el("span", { class: "rep-texto", text: u.texto }));
+            if (u.fijo) fila.append(el("span", { class: "rep-tiempo", text: fmt(segs[ku]) }), el("span", { class: "rep-auto", text: "fijo" }));
+            else fila.append(
+              paso("−", `Medio minuto menos para este punto`, () => aplicar((r) => moverPunto(r, kp, ku, -PASO)), !!mover(segs, fijoU, ku, -PASO)),
+              el("span", { class: "rep-tiempo" }, fmt(segs[ku]), el("span", { class: "rep-auto", text: u.seg == null ? "auto" : "" })),
+              paso("+", `Medio minuto más para este punto`, () => aplicar((r) => moverPunto(r, kp, ku, PASO)), !!mover(segs, fijoU, ku, PASO)));
+            card.append(fila);
+          });
+          card.append(el("div", { class: "rep-herr" },
+            boton("Esta parte por igual", () => aplicar((r) => repartirPuntos(r, kp, "igual", { respuesta: respuesta() }) > 0 || false)),
+            boton("Esta parte según lo escrito", () => aplicar((r) => repartirPuntos(r, kp, "escrito", { respuesta: respuesta() }) > 0 || false))));
+          if (sobra) card.append(el("p", { class: "rep-sobra", text: sobra > 0 ? `Sobran ${fmt(sobra)} en esta parte: «Esta parte por igual» lo reparte.` : `Te pasas ${fmt(-sobra)} en esta parte: «Esta parte por igual» lo ajusta.` }));
+        } else card.append(el("p", { class: "small-print", text: "Esta parte no tiene puntos del bosquejo; solo se puede cambiar su tiempo." }));
+        nodos.push(card);
+      });
+    }
+    cuerpo.replaceChildren(...nodos);
+  }
+  openSheet([
+    el("h2", { text: "Reparto del tiempo" }),
+    el("p", { class: "small-print", text: "Toca − o + para mover 30 segundos: lo que das a uno se lo quitas a los siguientes y el total no cambia. Los vídeos tienen su duración fija. «auto» = lo que queda de la parte, a partes iguales." }),
+    cuerpo,
+    el("div", { class: "actions" }, el("button", { class: "action plain", text: "Cerrar", onclick: () => closeSheet() })),
+  ]);
+  pintar();
 }
 
 /** En los discursos, la primera línea del texto si dice algo distinto del título (p. ej. si el título es el nombre del archivo). */
@@ -2744,6 +2901,33 @@ function decorarMinutos(root) {
   }
 }
 
+/** Bosquejo (solo en pantalla; el texto no cambia): el tiempo «(1:30)» al final de un punto como etiqueta, las instrucciones «[lee Romanos 2:21]»
+ * dentro de un punto resaltadas y las referencias a publicaciones «(w13 15/9 28 párr. 6)» más discretas. */
+function decorarBosquejo(root) {
+  for (const p of root.querySelectorAll("p.punto, p.pregunta, p.instruccion")) {
+    const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+    const nodos = [];
+    for (let n = w.nextNode(); n; n = w.nextNode()) if (n.data.trim()) nodos.push(n);
+    if (!nodos.length) continue;
+    const ult = nodos[nodos.length - 1];
+    const marca = /\s*\((\d{1,2}):(\d{2})\)\s*$/.exec(ult.data);
+    const intervalo = p.classList.contains("instruccion") ? /(\((?:[a-z]{1,4}\d{2}(?:\.\d{2})?)\s[^)]*\))/gi : /(\[[^\]]{2,}\]|\((?:[a-z]{1,4}\d{2}(?:\.\d{2})?)\s[^)]*\))/gi;
+    for (const n of nodos) {
+      const texto = n === ult && marca ? n.data.slice(0, marca.index) : n.data;
+      const partes = texto.split(intervalo);
+      if (partes.length === 1 && !(n === ult && marca)) continue;
+      const frag = document.createDocumentFragment();
+      partes.forEach((t, k) => {
+        if (!t) return;
+        if (k % 2) frag.append(el("span", { class: t.startsWith("[") ? "instr" : "pub", text: t }));
+        else frag.append(t);
+      });
+      if (n === ult && marca) frag.append(el("span", { class: "h-min" }, el("span", { class: "par", text: " (" }), `${marca[1]}:${marca[2]}`, el("span", { class: "par", text: ")" })));
+      n.replaceWith(frag);
+    }
+  }
+}
+
 /** Las pausas «‖» se ven destacadas al leer (solo en pantalla; el texto no cambia). */
 function decorarPausas(root) {
   const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -2871,6 +3055,7 @@ const reader = {
   /** El texto del documento en pantalla, con las citas que se pueden tocar y las marcas de minutos y pausas. */
   pintarContenido(html) {
     this.contentEl.innerHTML = html || "";
+    decorarBosquejo(this.contentEl);
     enlazarCitas(this.contentEl, settings.refLinks);
     decorarMinutos(this.contentEl);
     decorarPausas(this.contentEl);
@@ -3103,6 +3288,7 @@ const reader = {
         el("button", { class: "chip", text: "Quitar", onclick: () => fijar(0) })
       ),
       el("p", { class: "small-print", text: `Lectura estimada: ≈ ${est} min (${palabras.toLocaleString("es-ES")} palabras a ${ppm()} por minuto).` }),
+      this.kind === "docs" ? el("div", { class: "size-row" }, el("button", { class: "chip", text: "Repartir el tiempo por partes y puntos…", onclick: () => { closeSheet(); abrirReparto("lector"); } })) : null,
       partes.length
         ? el("p", { class: "small-print", text: `Hay ${partes.length} partes con minutos en el título (suman ${mmss(this.plan.sumaPartesSeg)}). El ritmo se calcula por partes.` })
         : el("p", { class: "small-print", text: "Con el cronómetro en marcha verás si vas adelantado o retrasado. Truco: si pones «(5 min)» al final de un título, se calcula por partes." })
@@ -3269,6 +3455,7 @@ const reader = {
     $("#reader-ensayos .lbl").textContent = n ? `Ensayos (${n})` : "Ensayos";
     $("#reader-voz").hidden = !vozDisponible();
     $("#reader-dado").hidden = this.kind !== "docs";
+    $("#reader-reparto").hidden = this.kind !== "docs";
   },
   openMenu() {
     const n = (this.item.ensayos || []).length;
@@ -3284,6 +3471,7 @@ const reader = {
       { grupo: "Documento" },
       { label: "Buscar en el texto", icon: "search", run: () => buscador.abrir() },
       this.aqui != null ? { label: "Ir a «voy por aquí»", icon: "bookmark", run: () => this.irAqui() } : null,
+      this.kind === "docs" ? { label: "Reparto del tiempo por partes y puntos", icon: "clock", run: () => abrirReparto("lector") } : null,
       this.kind === "docs" ? { label: d ? `Dónde lo he dado (${d})` : "Apuntar que lo he dado", icon: "calendar", run: () => abrirDado(this.kind, this.id) } : null,
       { grupo: "Compartir y guardar" },
       { label: "Compartir (WhatsApp, correo…)", icon: "share", run: () => abrirCompartir(this.kind, this.item) },
@@ -3518,6 +3706,7 @@ const reader = {
     $("#reader-aqui").addEventListener("click", () => { if (this.aqui != null) this.irAqui(); else toast("Toca dos veces un párrafo para marcar «voy por aquí»."); });
     $("#reader-completa").addEventListener("click", () => { views.reader.classList.add("immersive"); this.paintPace(); toast("Toca el texto para volver a ver la barra.", { ms: 2500 }); });
     $("#reader-dado").addEventListener("click", () => abrirDado(this.kind, this.id));
+    $("#reader-reparto").addEventListener("click", () => abrirReparto("lector"));
     $("#reader-word").addEventListener("click", () => exportWord(this.kind, this.item));
     $("#reader-pdf").addEventListener("click", () => exportPdf(this.kind, this.item));
     $("#reader-guia").addEventListener("click", () => abrirGuia("leer"));
@@ -4352,6 +4541,7 @@ const editor = {
         el("span", { class: "ens-pt", text: p.titulo || "Parte" }),
         el("span", { class: "ens-ps " + tono(p.seg, p.objetivoSeg), text: `≈ ${mmss(p.seg)}${p.objetivoSeg ? ` de ${mmss(p.objetivoSeg)}` : ""}` })))));
     }
+    if (this.kind === "docs") contenido.push(el("div", { class: "size-row" }, el("button", { class: "chip", text: "Repartir el tiempo por partes y puntos…", onclick: () => { closeSheet(); abrirReparto("editor"); } })));
     // Duración objetivo
     const objetivo = el("input", { type: "number", inputmode: "numeric", min: 0, max: 240, step: 1, class: "num-input", "aria-label": "Minutos de objetivo", value: Number(this.item.target) || "", placeholder: "—" });
     const fijar = (n) => {
@@ -4426,6 +4616,8 @@ const editor = {
       letra: () => this.togglePaletteLetra(),
       parte: () => this.parteNueva(),
       minutos: () => this.minutosParte(),
+      reparto: () => abrirReparto("editor"),
+      bosquejo: () => this.insertarBosquejo(),
       pausa: () => this.insertarPausa(),
       versiculo: () => this.textoBiblico(),
       versiones: () => this.abrirVersiones(),
@@ -4994,6 +5186,22 @@ const editor = {
     this.markDirty();
   },
   /** Índice: los títulos del documento como lista (las partes y, dentro, sus apartados). */
+  /** Insertar → Bosquejo: pega un bosquejo y lo mete después del párrafo del cursor (o al final), con «Deshacer». */
+  insertarBosquejo() {
+    const r0 = this.rango();
+    let b0 = r0 ? r0.startContainer : null;
+    if (b0 && b0.nodeType === 3) b0 = b0.parentNode;
+    while (b0 && b0.parentNode !== this.area) b0 = b0.parentNode;
+    bosquejoDialog({ alInsertar: (html) => {
+      const antes = this.area.innerHTML;
+      const t = document.createElement("template");
+      t.innerHTML = sanitize(html);
+      if (b0 && b0.parentNode === this.area) b0.after(...t.content.childNodes); else this.area.append(...t.content.childNodes);
+      this.markDirty();
+      this.lateral.rellenar();
+      toast("Bosquejo añadido.", { action: "Deshacer", ms: 6000, onAction: () => { this.ponerHtml(antes); this.markDirty(); this.lateral.rellenar(); } });
+    } });
+  },
   insertarIndice() {
     const tits = [...this.area.querySelectorAll("h1, h2, h3")].filter((h) => h.textContent.trim());
     if (!tits.length) { toast("Aún no hay títulos. Usa los estilos Título 1, 2 o 3 y vuelve a probar."); return; }
@@ -5870,6 +6078,8 @@ const disenoPC = {
         { label: "Dónde lo he dado…", si: esDiscurso, run: () => this.conDoc((kd, it) => abrirDado(kd, it.id)) },
         { label: "Texto bíblico de la cita…", si: enEditor, run: () => editor.textoBiblico() },
         { label: "Parte nueva…", si: enEditor, run: () => editor.parteNueva() },
+        { label: "Reparto del tiempo por partes y puntos…", si: esDiscurso, run: () => this.conDoc((kd) => abrirReparto(enEditor ? "editor" : "lector")) },
+        { label: "Añadir un bosquejo…", si: enEditor && esDiscurso, run: () => editor.insertarBosquejo() },
         "-",
         { label: "Fijar arriba / quitar", si: hay, run: () => this.conDoc((kd, it) => fijarItem(kd, it)) },
       ]],

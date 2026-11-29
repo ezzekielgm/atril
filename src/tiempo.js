@@ -1,4 +1,5 @@
 // Tiempo del discurso: duración estimada, plan por partes y ritmo (adelantado / retrasado).
+import { tiemposDeParte, unidadesDeRango } from "./reparto-motor.js";
 
 export const PALABRAS_POR_MINUTO = 130; // ritmo habitual hablando en público en español
 
@@ -71,13 +72,36 @@ export function crearPlan(bloques, objetivoMin) {
   let t = 0;
   for (const s of secciones) { s.tInicio = t; t += s.minutos * 60; s.tFin = t; }
   const objetivoSeg = objetivoMin > 0 ? objetivoMin * 60 : t;
-  return { secciones, totalPalabras: total, inicioBloque: inicio, palabrasBloque: palabras, porPartes: partes.length > 0, objetivoSeg, sumaPartesSeg: t };
+  // Con puntos (bosquejo), el ritmo se mide punto a punto: cada uno con su tiempo (marcado, fijo o repartido a partes iguales)
+  let tramos = null, hayPuntos = false;
+  if (partes.length) {
+    tramos = [];
+    secciones.forEach((sec, k) => {
+      const hasta = k + 1 < secciones.length ? secciones[k + 1].bloque : bloques.length;
+      const us = unidadesDeRango(bloques, k === 0 ? 0 : sec.bloque, hasta, contarPalabras);
+      const dur = sec.tFin - sec.tInicio;
+      if (us.length) hayPuntos = true;
+      if (!us.length) { tramos.push({ palabraInicio: sec.palabraInicio, palabraFin: sec.palabraFin, tInicio: sec.tInicio, tFin: sec.tFin }); return; }
+      const { segs } = tiemposDeParte(us, dur);
+      const suma = segs.reduce((a, b) => a + b, 0) || 1;
+      let tt = sec.tInicio;
+      us.forEach((u, j) => {
+        const pi = j === 0 ? sec.palabraInicio : inicio[u.i];
+        const pf = j + 1 < us.length ? inicio[us[j + 1].i] : sec.palabraFin;
+        const d = (segs[j] * dur) / suma;
+        tramos.push({ palabraInicio: pi, palabraFin: pf, tInicio: tt, tFin: tt + d });
+        tt += d;
+      });
+    });
+    if (!hayPuntos) tramos = null;
+  }
+  return { secciones, tramos, totalPalabras: total, inicioBloque: inicio, palabrasBloque: palabras, porPartes: partes.length > 0, objetivoSeg, sumaPartesSeg: t };
 }
 
 /** Segundos en los que, según el plan, deberías ir por esta palabra. */
 export function tiempoPrevisto(plan, palabra) {
   if (!plan || !plan.totalPalabras) return 0;
-  const s = plan.secciones.find((x) => palabra < x.palabraFin) || plan.secciones[plan.secciones.length - 1];
+  const s = (plan.tramos && plan.tramos.find((x) => palabra < x.palabraFin && x.palabraFin > x.palabraInicio)) || plan.secciones.find((x) => palabra < x.palabraFin) || plan.secciones[plan.secciones.length - 1];
   const largo = Math.max(1, s.palabraFin - s.palabraInicio);
   const frac = Math.min(1, Math.max(0, (palabra - s.palabraInicio) / largo));
   return s.tInicio + frac * (s.tFin - s.tInicio);

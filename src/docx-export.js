@@ -4,6 +4,7 @@ import { htmlToContent } from "docx/html";
 import { LETRAS } from "./colores.js";
 import { propiedadesAtril } from "./datos-word.js";
 import { cssParaWord } from "./formato.js";
+import { ESTILOS_BOSQUEJO } from "./estilos-word.js";
 
 /** Estilo de Word de los textos bíblicos pegados debajo de las citas (al volver a abrirlo, Atril lo reconoce). */
 export const ESTILO_VERSICULO = { id: "TextoBiblico", nombre: "Texto bíblico" };
@@ -26,7 +27,10 @@ export async function buildDocx(title, html, { datos = null } = {}) {
       LETRAS.map((l) => `span.${l.clase} { color: ${l.hex}; }`).join(" ") + " " +
       // Tamaño y tipo de letra, alineación y sangría (formato.js); el salto de página, antes de lo que sigue
       cssParaWord() + " p.salto-word { page-break-before: always; }",
-    styleMap: { "blockquote.versiculo": ESTILO_VERSICULO.id, "blockquote.versiculo p": ESTILO_VERSICULO.id },
+    styleMap: {
+      "blockquote.versiculo": ESTILO_VERSICULO.id, "blockquote.versiculo p": ESTILO_VERSICULO.id,
+      ...Object.fromEntries(ESTILOS_BOSQUEJO.map((e) => [`p.${e.clase}`, e.id])),
+    },
     maxImageWidth: 600,
   });
   const doc = new Document({
@@ -40,7 +44,10 @@ export async function buildDocx(title, html, { datos = null } = {}) {
           paragraph: { spacing: { after: 160, line: 300 } },
         },
       },
-      paragraphStyles: [{
+      paragraphStyles: [...ESTILOS_BOSQUEJO.map((e) => ({
+        id: e.id, name: e.nombre, basedOn: "Normal", next: "Normal", quickFormat: true, run: e.run,
+        paragraph: { spacing: { before: 60, after: 100 }, indent: { left: 170 }, border: { left: { style: "single", size: 18, color: e.borde, space: 8 } } },
+      })), {
         id: ESTILO_VERSICULO.id,
         name: ESTILO_VERSICULO.nombre,
         basedOn: "Normal",

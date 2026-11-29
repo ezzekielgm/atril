@@ -69,8 +69,8 @@ export function claseDeFuente(familia) {
 }
 export const puntosDeClase = (c) => { const m = /^tam-(\d+)$/.exec(c || ""); return m ? Number(m[1]) : PT_NORMAL; };
 
-/** Clases de párrafo que se conservan: alineación (una) y sangría (una). */
-export function clasesDeBloque(clase, textAlign) {
+/** Clases de párrafo que se conservan: tipo de bosquejo (con `tipos`), alineación (una), sangría (una) e interlineado. */
+export function clasesDeBloque(clase, textAlign, { tipos = false } = {}) {
   const tokens = String(clase || "").split(/\s+/);
   let al = tokens.find((t) => /^al-(centro|derecha|justificar)$/.test(t)) || "";
   const ta = String(textAlign || "").trim().toLowerCase();
@@ -78,7 +78,9 @@ export function clasesDeBloque(clase, textAlign) {
   const s = tokens.map((t) => /^sang-([1-9])$/.exec(t)).find(Boolean);
   const sang = s ? "sang-" + Math.min(MAX_SANGRIA, Number(s[1])) : "";
   const inter = tokens.find((t) => INTERLINEADOS.some((i) => i.clase === t)) || "";
-  return [al, sang, inter].filter(Boolean).join(" ");
+  // Tipo de párrafo del bosquejo (solo en <p>): punto, pregunta al público o instrucción
+  const tipo = tipos ? tokens.find((t) => /^(punto|pregunta|instruccion)$/.test(t)) || "" : "";
+  return [tipo, al, sang, inter].filter(Boolean).join(" ");
 }
 
 /** Hoja de estilo para el Word (docx/html la entiende): tamaños en puntos, letras, alineación y sangría. */
