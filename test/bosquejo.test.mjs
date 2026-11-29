@@ -6,7 +6,7 @@ import JSZip from "jszip";
 import mammoth from "mammoth";
 import { parsearBosquejo, bosquejoAHtml, dividirFrases, enMinusculas } from "../src/bosquejo.js";
 import { buscarCitas } from "../src/biblia.js";
-import { ajustar, tiemposDeParte, mover, repartoIgual, repartoEscrito, reescalar, marcaDe, sinMarca, duracionVideo, unidadDeBloque, unidadesDeRango, fmt, PASO } from "../src/reparto-motor.js";
+import { parsearTiempo, sinHablar, ajustar, tiemposDeParte, mover, repartoIgual, repartoEscrito, reescalar, marcaDe, sinMarca, duracionVideo, unidadDeBloque, unidadesDeRango, fmt, PASO } from "../src/reparto-motor.js";
 import { crearPlan, tiempoPrevisto, contarPalabras } from "../src/tiempo.js";
 import { buildDocx } from "../src/docx-export.js";
 import { STYLE_MAP_BOSQUEJO } from "../src/estilos-word.js";
@@ -86,6 +86,31 @@ prueba("Las frases no se cortan en «párr. 6» ni dentro de corchetes", dividir
   let segs = [180, 180];
   for (let i = 0; i < 6; i++) { const n = mover(segs, [false, false], 0, -30, mins); if (n) segs = n; }
   prueba("Bajando una parte hasta su mínimo, el total no cambia y se para en el mínimo", suma(segs) === 360 && segs[0] === 150, segs.join());
+}
+
+// «No hablo yo»: respuestas del público, vídeos, demostraciones
+{
+  prueba("Escribir el tiempo exacto: «3», «3 min», «3,5», «1:30», «90 s», «2 min 30 s»", [["3", 180], ["3 min", 180], ["3,5", 210], ["1:30", 90], ["90 s", 90], ["2 min 30 s", 150], ["1h", 3600]].every(([t, s]) => parsearTiempo(t) === s) && parsearTiempo("hola") === null && parsearTiempo("0:75") === null && parsearTiempo("") === null);
+  const pu = unidadDeBloque("P", "publico", "Respuestas del público (2:00)");
+  prueba("Un bloque «No hablo yo» lleva su tiempo fijo (el que tiene escrito; 1:00 si no tiene)", pu.tipo === "publico" && pu.fijo === 120 && unidadDeBloque("P", "publico", "Demostración").fijo === 60);
+  const conR = bosquejoAHtml(BOSQUEJO, { respuestaSeg: 30 }).html;
+  prueba("Al pegar un bosquejo con respuestas: un bloque «Respuestas del público (0:30)» tras cada una de las 4 preguntas", (conR.match(/<p class="pregunta">[^<]*<\/p><p class="publico">Respuestas del público \(0:30\)<\/p>/g) || []).length === 4 && !bosquejoAHtml(BOSQUEJO).html.includes("publico"));
+  const bl = [
+    { tagName: "P", className: "pregunta", textContent: "¿Qué piensas?" }, { tagName: "P", className: "publico", textContent: "Respuestas del público (2:00)" },
+    { tagName: "P", className: "pregunta", textContent: "¿Y tú?" }, { tagName: "P", className: "punto", textContent: "Idea" },
+  ];
+  const us = unidadesDeRango(bl, 0, bl.length, contarPalabras);
+  prueba("Una pregunta con sus respuestas debajo lo sabe (conRespuestas) y las respuestas son tiempo que no hablas", us[0].conRespuestas && !us[2].conRespuestas && us[1].tipo === "publico" && sinHablar(us) === 120);
+  const ig = repartoIgual(us.map((x) => ({ ...x })), 600);
+  prueba("Por igual: la pregunta que ya tiene respuestas pesa menos (solo se lee) y lo que no hablas no se toca", ig[1] === 120 && ig[0] < ig[2] && suma(ig) === 600, ig.join());
+  // El plan separa lo que hablas de lo que no
+  const bl2 = [{ tagName: "H2", className: "", textContent: "A (5 min)" }, ...bl];
+  const plan = crearPlan(bl2, 5);
+  prueba("El plan sabe lo que no hablas (noHablaSeg, palabras y bloques)", plan.noHablaSeg === 120 && plan.silencios.size === 1 && plan.silencios.get(2).seg === 120 && plan.palabrasNoHabla > 0, JSON.stringify([...plan.silencios.entries()]));
+  // Word de ida y vuelta
+  const blob = await buildDocx("x", '<h2>A (5 min)</h2><p class="pregunta">¿Qué piensas?</p><p class="publico">Respuestas del público (2:00)</p><p class="punto">Idea (1:00)</p>', { datos: null });
+  const res = await mammoth.convertToHtml({ buffer: Buffer.from(await blob.arrayBuffer()) }, { styleMap: STYLE_MAP_BOSQUEJO });
+  prueba("Word de ida y vuelta: el bloque «No hablo yo» recupera su clase y su tiempo", res.value.includes('<p class="publico">Respuestas del público (2:00)</p>') && res.value.includes('<p class="punto">Idea (1:00)</p>'), res.value);
 }
 
 // ---------- 3. Reparto del tiempo ----------

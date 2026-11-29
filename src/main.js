@@ -9,8 +9,8 @@ import { COLORES, LETRAS, claseValida, claseDeFondo, colorDeMark, claseLetraVali
 import { crearPlantilla, repartirMinutos } from "./plantilla.js";
 import { bosquejoAHtml, minutosTexto } from "./bosquejo.js";
 import { STYLE_MAP_BOSQUEJO } from "./estilos-word.js";
-import { leerPartes, moverPunto, moverParteTiempo, repartirPuntos, minimosPartes } from "./reparto.js";
-import { PASO, fmt, mover, tiemposDeParte } from "./reparto-motor.js";
+import { normalizarPartes, leerPartes, moverPunto, moverParteTiempo, repartirPuntos, minimosPartes, fijarTiempoParte, fijarTiempoPunto, marcarSinHablar, marcarHablo, quitarSinHablar, anadirSinHablar, anadirRespuestas, crearSinHablar } from "./reparto.js";
+import { PASO, fmt, mover, tiemposDeParte, parsearTiempo, sinHablar } from "./reparto-motor.js";
 import { dividirEnTarjetas, nivelDeCorte, partesDelDiscurso, parteDeBloque, estimarPartes } from "./tarjetas.js";
 import { marcarCoincidencias, limpiarCoincidencias, plegarTexto, rangosCoincidencias } from "./buscar.js";
 import { puedeGrabar, crearGrabadora, extensionDe } from "./grabadora.js";
@@ -495,6 +495,7 @@ const DEFAULTS = {
   grabar: false, tpWpm: 130, pdfSize: 16, pdfMarks: true, markColor: "amarillo", ppm: PALABRAS_POR_MINUTO,
   panel: true, panelEditor: true, presToque: true, presComprobar: true, // panel lateral (lector / editor) y pasar página tocando al presentar
   presDesplazar: true, // al presentar, el texto sube solo mientras corre el cronómetro
+  bosquejoRespuestas: true, // al pegar un bosquejo, poner el tiempo de respuestas del público detrás de cada pregunta
   respuestaSeg: 30, // tiempo que se reserva para las respuestas del público en cada pregunta del bosquejo
   presVoz: false, // al presentar, «Seguir mi voz» (prototipo; solo donde vozDisponible())
 };
@@ -1947,20 +1948,24 @@ function bosquejoDialog({ alInsertar = null } = {}) {
   const titulo = el("input", { type: "text", placeholder: "Título del discurso (opcional)", autocomplete: "off", "aria-label": "Título" });
   const resumen = el("p", { class: "small-print", "aria-live": "polite" });
   const crear = el("button", { class: "action primary", text: alInsertar ? "Añadir al discurso" : "Crear el discurso", disabled: true });
+  const resp = Math.max(15, Math.min(300, Math.round(Number(settings.respuestaSeg) || 30)));
+  const conResp = el("input", { type: "checkbox", id: "bosquejo-resp", checked: settings.bosquejoRespuestas === false ? null : "" });
+  const lblResp = el("label", { class: "rep-dur", for: "bosquejo-resp" }, conResp, el("span", { text: `Poner ${fmt(resp)} de respuestas del público detrás de cada pregunta (tiempo en el que no hablas)` }));
   let r = null;
   const pintar = () => {
     const t = area.value.trim();
     if (!t) { r = null; resumen.textContent = "Pega aquí el bosquejo (con sus títulos «(20 mins.)», puntos, preguntas y citas). Se puede pegar tal cual, con o sin saltos de línea."; crear.disabled = true; return; }
-    r = bosquejoAHtml(t, { titulo: titulo.value });
+    r = bosquejoAHtml(t, { titulo: titulo.value, respuestaSeg: conResp.checked ? resp : 0 });
     const p = r.partes;
     resumen.textContent = p.length
-      ? `Veo ${p.length} ${p.length === 1 ? "parte" : "partes"} (${p.map((x) => minutosTxt(x.minutos)).join(" + ")} = ${minutosTxt(r.minutos)} min), ${r.puntos} puntos, ${r.preguntas} preguntas al público y ${r.instrucciones} instrucciones.`
+      ? `Veo ${p.length} ${p.length === 1 ? "parte" : "partes"} (${p.map((x) => minutosTxt(x.minutos)).join(" + ")} = ${minutosTxt(r.minutos)} min), ${r.puntos} puntos, ${r.preguntas} preguntas al público y ${r.instrucciones} instrucciones.${conResp.checked && r.preguntas ? ` Con ${fmt(resp * r.preguntas)} de respuestas del público.` : ""}`
       : "No veo ninguna parte con minutos, como «TÍTULO (20 mins.)». Se creará como texto normal; luego puedes poner «(5 min)» en los títulos.";
     crear.disabled = false;
   };
   const minutosTxt = (m) => String(Math.round(m * 10) / 10).replace(".", ",");
   area.addEventListener("input", pintar);
   titulo.addEventListener("input", pintar);
+  conResp.addEventListener("change", () => { settings.bosquejoRespuestas = conResp.checked; saveSettings(); pintar(); });
   const pegar = async () => {
     try { const txt = await navigator.clipboard.readText(); if (txt) { area.value = txt; pintar(); return; } } catch {}
     toast("No puedo leer el portapapeles. Mantén pulsado en el cuadro y elige «Pegar».", { ms: 4500 });
@@ -1977,7 +1982,7 @@ function bosquejoDialog({ alInsertar = null } = {}) {
   openSheet([
     el("h2", { text: alInsertar ? "Añadir un bosquejo" : "Discurso desde un bosquejo" }),
     el("div", { class: "actions" }, el("button", { class: "action", html: icon("paste") + "<span>Pegar el bosquejo copiado</span>", onclick: pegar })),
-    area, titulo, resumen,
+    area, titulo, lblResp, resumen,
     el("p", { class: "small-print", text: "Cada parte queda como un título con sus minutos; cada frase, como un punto con un hueco debajo para escribir lo que vas a decir. Las preguntas, las instrucciones «[…]» y las citas se destacan. Luego repartes el tiempo de cada parte y de cada punto." }),
     el("div", { class: "actions" }, crear, el("button", { class: "action plain", text: "Cancelar", onclick: () => closeSheet() })),
   ]);
@@ -2015,6 +2020,7 @@ async function abrirReparto(origen) {
     // Desde el lector (el editor ya guarda «Antes de editar»): una copia de cómo estaba antes del primer cambio
     if (!enEditor && !copiaHecha) { copiaHecha = true; await guardarVersion(reader.kind, { ...item, html: antes }, "Antes de repartir el tiempo"); }
     pila.push(antes);
+    cerrarMenus();
     await guardar();
     pintar();
     if (aviso) toast(aviso, { ms: 2500 });
@@ -2024,13 +2030,63 @@ async function abrirReparto(origen) {
   const boton = (txt, fn, cls = "rep-mini", extra = {}) => el("button", { class: cls, type: "button", text: txt, onclick: fn, ...extra });
   const paso = (txt, etq, fn, ok) => el("button", { class: "rep-paso", type: "button", text: txt, "aria-label": etq, disabled: ok ? null : "", onclick: fn });
 
+  let menuAbierto = null, forma = null; // opciones de una fila y formulario «No hablo yo» (dentro de la misma hoja: así no se pierde el sitio ni el «Deshacer»)
+  const mismo = (a, b) => !!a && !!b && a.kp === b.kp && a.ku === b.ku;
+  const cerrarMenus = () => { menuAbierto = null; forma = null; };
+  /** Formulario en la hoja: qué es y cuánto dura un tiempo en el que no habla él (respuestas, vídeo, demostración…). */
+  const formaSinHablar = (kp, ku) => {
+    const texto = el("input", { type: "text", value: "Respuestas del público", autocomplete: "off", "aria-label": "Qué es" });
+    const tiempo = el("input", { type: "text", value: fmt(respuesta() || 60), autocomplete: "off", inputmode: "text", "aria-label": "Cuánto dura: escribe 2 min, 1:30 o 90 s" });
+    const ok = () => {
+      const seg = parsearTiempo(tiempo.value);
+      if (!seg || seg < 5) { toast("No entiendo ese tiempo. Escribe, por ejemplo, 2 min, 1:30 o 90 s."); return; }
+      const t = texto.value.trim() || "Respuestas del público";
+      cerrarMenus();
+      aplicar((r) => anadirSinHablar(r, kp, ku, t, seg), "Añadido: es tiempo en el que no hablas.");
+    };
+    tiempo.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); ok(); } });
+    setTimeout(() => { tiempo.focus(); tiempo.select(); }, 60);
+    return el("div", { class: "rep-forma" },
+      el("p", { class: "small-print", text: "Tiempo en el que no hablas yo: queda fijo (no se reparte con tus puntos) y el ritmo no lo cuenta como habla." }),
+      el("div", { class: "chips" }, ["Respuestas del público", "Demostración", "Vídeo", "Ejemplo"].map((t) => el("button", { class: "chip", type: "button", text: t, onclick: () => { texto.value = t; } }))),
+      texto, el("label", { class: "rep-dur" }, el("span", { text: "Cuánto dura" }), tiempo),
+      el("div", { class: "rep-herr" }, boton("Añadir", ok, "rep-mini primario"), boton("Cancelar", () => { cerrarMenus(); pintar(); })));
+  };
+
+  /** Un tiempo que se toca para escribirlo exacto («3 min», «1:30», «90 s»): se cambia en su sitio por un campo de texto. */
+  const tiempoEditable = (seg, etiqueta, aplicarSeg, extra = null) => {
+    const b = el("button", { class: "rep-tiempo rep-editable", type: "button", "aria-label": `${etiqueta}: ${fmt(seg)}. Toca para escribir otro tiempo` }, fmt(seg), extra);
+    b.addEventListener("click", () => {
+      const inp = el("input", { type: "text", class: "rep-input", inputmode: "text", autocomplete: "off", placeholder: "3 min o 1:30", value: fmt(seg), "aria-label": `Tiempo de ${etiqueta}: escribe 3 min, 1:30 o 90 s` });
+      let hecho = false;
+      const fin = (ok) => {
+        if (hecho) return; hecho = true;
+        const n = ok ? parsearTiempo(inp.value) : null;
+        if (ok && n == null) { toast("No entiendo ese tiempo. Escribe, por ejemplo, 3 min, 1:30 o 90 s.", { ms: 3500 }); pintar(); return; }
+        if (n == null || n === seg) { pintar(); return; }
+        aplicarSeg(n);
+      };
+      inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); fin(true); } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); fin(false); } });
+      inp.addEventListener("blur", () => fin(true));
+      b.replaceWith(inp);
+      inp.focus(); inp.select();
+    });
+    return b;
+  };
+  const avisoSiNoCabe = (pedido, quedo, que) => { if (quedo != null && Math.abs(quedo - pedido) > 6) toast(`No cabe del todo: ${que} se queda en ${fmt(quedo)} (los demás no pueden dar más).`, { ms: 4000 }); };
+
   function pintar() {
     const partes = leerPartes(raiz);
     const total = partes.reduce((a, p) => a + p.seg, 0);
+    const sin = partes.reduce((a, p) => a + sinHablar(p.unidades), 0);
     const nodos = [];
     if (!partes.length) nodos.push(el("p", { class: "small-print", text: PARTE_VACIA }));
     else {
       nodos.push(el("p", { class: "rep-resumen", text: `Total ${fmt(total)} · ${partes.length} ${partes.length === 1 ? "parte" : "partes"}` }));
+      nodos.push(el("p", { class: "rep-hablo" },
+        el("span", {}, "Hablo yo ", el("b", { text: fmt(Math.max(0, total - sin)) })), " · ",
+        el("span", {}, "No hablo yo ", el("b", { text: fmt(sin) })), " (respuestas, vídeos…) · ",
+        el("span", {}, "Total ", el("b", { text: fmt(total) }), Number(item.target) ? ` de ${fmt(item.target * 60)}` : "")));
       if (Number(item.target) && Math.abs(item.target * 60 - total) >= 30) {
         nodos.push(el("p", { class: "small-print" }, `El objetivo del discurso es ${item.target} min y las partes suman ${fmt(total)}. `,
           boton("Poner el objetivo en " + minutosTexto(total / 60) + " min", async () => {
@@ -2041,13 +2097,14 @@ async function abrirReparto(origen) {
             pintar();
           })));
       }
-      nodos.push(el("div", { class: "rep-resp" }, el("span", { class: "label", text: "Respuestas del público, en cada pregunta" }),
-        paso("−", "15 segundos menos de respuestas", () => { settings.respuestaSeg = Math.max(0, respuesta() - 15); saveSettings(); pintar(); }, respuesta() > 0),
-        el("span", { class: "rep-tiempo", text: respuesta() ? fmt(respuesta()) : "—" }),
+      nodos.push(el("div", { class: "rep-resp" }, el("span", { class: "label", text: "Respuestas del público, por pregunta" }),
+        paso("−", "15 segundos menos de respuestas", () => { settings.respuestaSeg = Math.max(15, respuesta() - 15); saveSettings(); pintar(); }, respuesta() > 15),
+        el("span", { class: "rep-tiempo", text: fmt(respuesta() || 30) }),
         paso("+", "15 segundos más de respuestas", () => { settings.respuestaSeg = Math.min(300, respuesta() + 15); saveSettings(); pintar(); }, respuesta() < 300)));
       nodos.push(el("div", { class: "rep-herr" },
-        boton("Repartir por igual", () => aplicar((r) => repartirPuntos(r, null, "igual", { respuesta: respuesta() }) > 0 || false, "Puntos repartidos por igual (las preguntas con su tiempo de respuestas)."), "rep-mini", { title: "En cada parte, los puntos a partes iguales; las partes no cambian" }),
-        boton("Según lo que he escrito", () => aplicar((r) => repartirPuntos(r, null, "escrito", { respuesta: respuesta() }) > 0 || false, "Más tiempo donde has escrito más."), "rep-mini", { title: "En cada parte, más tiempo a los puntos con más texto tuyo" }),
+        boton("Poner respuestas tras cada pregunta", () => aplicar((r) => anadirRespuestas(r, respuesta() || 30) > 0 || false, "Respuestas del público añadidas: es tiempo en el que no hablas."), "rep-mini", { title: "Detrás de cada pregunta que no las tenga, un bloque «No hablo yo» con este tiempo" }),
+        boton("Repartir por igual", () => aplicar((r) => repartirPuntos(r, null, "igual") > 0 || false, "Puntos repartidos por igual."), "rep-mini", { title: "En cada parte, lo que hablas a partes iguales; las partes y lo que no hablas no cambian" }),
+        boton("Según lo que he escrito", () => aplicar((r) => repartirPuntos(r, null, "escrito") > 0 || false, "Más tiempo donde has escrito más."), "rep-mini", { title: "En cada parte, más tiempo a los puntos con más texto tuyo" }),
         boton("Deshacer", deshacer, "rep-mini", { disabled: pila.length ? null : "" })));
       partes.forEach((p, kp) => {
         const { segs, sobra } = tiemposDeParte(p.unidades, p.seg);
@@ -2057,27 +2114,51 @@ async function abrirReparto(origen) {
         card.append(el("div", { class: "rep-cab" },
           el("span", { class: "rep-nombre", text: p.titulo || `Parte ${kp + 1}` }),
           paso("−", `Medio minuto menos para ${p.titulo}`, () => aplicar((r) => moverParteTiempo(r, kp, -PASO)), !!mover(segsPartes, fijoP, kp, -PASO, minP)),
-          el("span", { class: "rep-tiempo", text: fmt(p.seg) }),
+          tiempoEditable(p.seg, p.titulo || `parte ${kp + 1}`, (n) => aplicar((r) => { const q = fijarTiempoParte(r, kp, n); avisoSiNoCabe(Math.round(n / 6) * 6, q, "la parte"); }, null)),
           paso("+", `Medio minuto más para ${p.titulo}`, () => aplicar((r) => moverParteTiempo(r, kp, PASO)), !!mover(segsPartes, fijoP, kp, PASO, minP))));
+        if (sinHablar(p.unidades)) card.append(el("p", { class: "rep-parte-sub", text: `Hablas ${fmt(Math.max(0, p.seg - sinHablar(p.unidades)))} · No hablas ${fmt(sinHablar(p.unidades))}` }));
         if (p.unidades.length) {
-          card.append(el("div", { class: "rep-barra", "aria-hidden": "true" }, p.unidades.map((u, i) => el("i", { class: u.fijo ? "vid" : u.pregunta ? "pre" : "", style: `width:${(segs[i] / Math.max(1, segs.reduce((a, b) => a + b, 0))) * 100}%` }))));
+          const suma = Math.max(1, segs.reduce((a, b) => a + b, 0));
+          card.append(el("div", { class: "rep-barra", "aria-hidden": "true" }, p.unidades.map((u, i) => el("i", { class: u.fijo ? "vid" : u.pregunta ? "pre" : "", style: `width:${(segs[i] / suma) * 100}%` }))));
           p.unidades.forEach((u, ku) => {
             const fijoU = p.unidades.map((x) => !!x.fijo);
-            const fila = el("div", { class: "rep-fila" },
-              el("span", { class: "rep-tipo", text: { punto: "Punto", pregunta: "Pregunta", video: "Vídeo", instruccion: "Hacer" }[u.tipo] }),
+            const sinH = u.tipo === "publico";
+            const fila = el("div", { class: "rep-fila" + (u.fijo ? " rep-sin" : "") },
+              el("span", { class: "rep-tipo", text: { punto: "Punto", pregunta: "Pregunta", video: "Vídeo", instruccion: "Hacer", publico: "No hablo" }[u.tipo] }),
               el("span", { class: "rep-texto", text: u.texto }));
-            if (u.fijo) fila.append(el("span", { class: "rep-tiempo", text: fmt(segs[ku]) }), el("span", { class: "rep-auto", text: "fijo" }));
+            const opciones = [
+              !u.fijo ? { t: "Marcar «No hablo yo» (respuestas, demostración…): su tiempo queda fijo", run: () => aplicar((r) => marcarSinHablar(r, kp, ku), "Marcado: es tiempo en el que no hablas.") } : null,
+              u.tipo === "pregunta" && !u.conRespuestas ? { t: "Añadir debajo las respuestas del público", run: () => aplicar((r) => anadirSinHablar(r, kp, ku, "Respuestas del público", respuesta() || 30)) } : null,
+              u.tipo !== "video" ? { t: "Añadir debajo un tiempo «No hablo yo»…", run: () => { forma = { kp, ku }; menuAbierto = null; pintar(); } } : null,
+              sinH ? { t: "Pasar a «hablo yo» (vuelve a ser un punto)", run: () => aplicar((r) => marcarHablo(r, kp, ku)) } : null,
+              sinH ? { t: "Quitar este bloque", run: () => aplicar((r) => quitarSinHablar(r, kp, ku)) } : null,
+            ].filter(Boolean);
+            const menuFila = el("button", { class: "rep-paso rep-mas", type: "button", "aria-label": "Más opciones de este punto", "aria-expanded": String(mismo(menuAbierto, { kp, ku })), text: "⋯",
+              onclick: () => { menuAbierto = mismo(menuAbierto, { kp, ku }) ? null : { kp, ku }; forma = null; pintar(); } });
+            if (u.tipo === "video") fila.append(el("span", { class: "rep-tiempo" }, fmt(segs[ku]), el("span", { class: "rep-auto", text: "fijo" })), el("span", { class: "rep-hueco" }));
+            else if (sinH) fila.append(
+              paso("−", "Medio minuto menos de este bloque", () => aplicar((r) => fijarTiempoPunto(r, kp, ku, Math.max(30, segs[ku] - PASO))), segs[ku] > 30),
+              tiempoEditable(segs[ku], u.texto || "este bloque", (n) => aplicar((r) => fijarTiempoPunto(r, kp, ku, n)), el("span", { class: "rep-auto", text: "fijo" })),
+              paso("+", "Medio minuto más de este bloque", () => aplicar((r) => fijarTiempoPunto(r, kp, ku, segs[ku] + PASO)), true), menuFila);
             else fila.append(
               paso("−", `Medio minuto menos para este punto`, () => aplicar((r) => moverPunto(r, kp, ku, -PASO)), !!mover(segs, fijoU, ku, -PASO)),
-              el("span", { class: "rep-tiempo" }, fmt(segs[ku]), el("span", { class: "rep-auto", text: u.seg == null ? "auto" : "" })),
-              paso("+", `Medio minuto más para este punto`, () => aplicar((r) => moverPunto(r, kp, ku, PASO)), !!mover(segs, fijoU, ku, PASO)));
+              tiempoEditable(segs[ku], u.texto || "este punto", (n) => aplicar((r) => { const q = fijarTiempoPunto(r, kp, ku, n); avisoSiNoCabe(n, q, "el punto"); }), el("span", { class: "rep-auto", text: u.seg == null ? "auto" : "" })),
+              paso("+", `Medio minuto más para este punto`, () => aplicar((r) => moverPunto(r, kp, ku, PASO)), !!mover(segs, fijoU, ku, PASO)), menuFila);
             card.append(fila);
+            if (mismo(menuAbierto, { kp, ku })) card.append(el("div", { class: "rep-menu" }, opciones.map((o) => el("button", { class: "rep-opcion", type: "button", text: o.t, onclick: () => { cerrarMenus(); o.run(); } }))));
+            if (mismo(forma, { kp, ku })) card.append(formaSinHablar(kp, ku));
           });
           card.append(el("div", { class: "rep-herr" },
-            boton("Esta parte por igual", () => aplicar((r) => repartirPuntos(r, kp, "igual", { respuesta: respuesta() }) > 0 || false)),
-            boton("Esta parte según lo escrito", () => aplicar((r) => repartirPuntos(r, kp, "escrito", { respuesta: respuesta() }) > 0 || false))));
+            boton("Esta parte por igual", () => aplicar((r) => repartirPuntos(r, kp, "igual") > 0 || false)),
+            boton("Esta parte según lo escrito", () => aplicar((r) => repartirPuntos(r, kp, "escrito") > 0 || false)),
+            boton("+ No hablo yo", () => { forma = { kp, ku: null }; menuAbierto = null; pintar(); })));
+          if (forma && forma.kp === kp && forma.ku == null) card.append(formaSinHablar(kp, null));
           if (sobra) card.append(el("p", { class: "rep-sobra", text: sobra > 0 ? `Sobran ${fmt(sobra)} en esta parte: «Esta parte por igual» lo reparte.` : `Te pasas ${fmt(-sobra)} en esta parte: «Esta parte por igual» lo ajusta.` }));
-        } else card.append(el("p", { class: "small-print", text: "Esta parte no tiene puntos del bosquejo; solo se puede cambiar su tiempo." }));
+        } else {
+          card.append(el("p", { class: "small-print", text: "Esta parte no tiene puntos del bosquejo; solo se puede cambiar su tiempo." }),
+            el("div", { class: "rep-herr" }, boton("+ No hablo yo", () => { forma = { kp, ku: null }; menuAbierto = null; pintar(); })));
+          if (forma && forma.kp === kp && forma.ku == null) card.append(formaSinHablar(kp, null));
+        }
         nodos.push(card);
       });
     }
@@ -2907,14 +2988,14 @@ function decorarMinutos(root) {
 /** Bosquejo (solo en pantalla; el texto no cambia): el tiempo «(1:30)» al final de un punto como etiqueta, las instrucciones «[lee Romanos 2:21]»
  * dentro de un punto resaltadas y las referencias a publicaciones «(w13 15/9 28 párr. 6)» más discretas. */
 function decorarBosquejo(root) {
-  for (const p of root.querySelectorAll("p.punto, p.pregunta, p.instruccion")) {
+  for (const p of root.querySelectorAll("p.punto, p.pregunta, p.instruccion, p.publico")) {
     const w = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
     const nodos = [];
     for (let n = w.nextNode(); n; n = w.nextNode()) if (n.data.trim()) nodos.push(n);
     if (!nodos.length) continue;
     const ult = nodos[nodos.length - 1];
     const marca = /\s*\((\d{1,2}):(\d{2})\)\s*$/.exec(ult.data);
-    const intervalo = p.classList.contains("instruccion") ? /(\((?:[a-z]{1,4}\d{2}(?:\.\d{2})?)\s[^)]*\))/gi : /(\[[^\]]{2,}\]|\((?:[a-z]{1,4}\d{2}(?:\.\d{2})?)\s[^)]*\))/gi;
+    const intervalo = p.classList.contains("instruccion") || p.classList.contains("publico") ? /(\((?:[a-z]{1,4}\d{2}(?:\.\d{2})?)\s[^)]*\))/gi : /(\[[^\]]{2,}\]|\((?:[a-z]{1,4}\d{2}(?:\.\d{2})?)\s[^)]*\))/gi;
     for (const n of nodos) {
       const texto = n === ult && marca ? n.data.slice(0, marca.index) : n.data;
       const partes = texto.split(intervalo);
@@ -3231,13 +3312,17 @@ const reader = {
     if (plan && started) {
       const objetivo = plan.objetivoSeg;
       const resta = objetivo - seg;
+      const sil = this.actualizarSilencio();
+      const quedaSil = sil ? this.silencioRestante() : 0;
       if (resta <= 0) { aviso = "over"; estado = "over"; largo = `Te pasas ${mmss(-resta)}`; corto = `+${mmss(-resta)}`; }
       else {
         if (resta <= Math.max(60, objetivo * 0.1)) aviso = "warn";
         const w = this.palabraLeida();
-        if (w != null) this.lastPace = tiempoPrevisto(plan, w) - seg;
+        if (w != null && !(sil && quedaSil > 0)) this.lastPace = tiempoPrevisto(plan, w) - seg;
         const d = this.lastPace == null ? 0 : this.lastPace;
-        if (Math.abs(d) < 20) { estado = "ok"; largo = "En tiempo"; corto = "✓"; }
+        // Mientras dura un bloque «No hablo yo» (respuestas, vídeo…), se cuenta atrás en vez de decir si vas adelantado o retrasado
+        if (sil && quedaSil > 0) { estado = "escucha"; largo = `${sil.etiqueta} · ${mmss(quedaSil)}`; corto = mmss(quedaSil); }
+        else if (Math.abs(d) < 20) { estado = "ok"; largo = "En tiempo"; corto = "✓"; }
         else if (d > 0) { estado = "ahead"; largo = `Adelantado ${mmss(d)}`; corto = `−${mmss(d)}`; }
         else { estado = "behind"; largo = `Retrasado ${mmss(-d)}`; corto = `+${mmss(-d)}`; }
       }
@@ -3256,6 +3341,21 @@ const reader = {
       flot.innerHTML = `<span>${mmss(seg)}</span>${estado ? `<span class="fp ${estado}">${escapeHtml(corto)}</span>` : ""}`;
     }
   },
+
+  /**
+   * Tiempo en el que no habla él (bloques «No hablo yo» y vídeos): si la línea de lectura está en uno, se apunta cuándo se llegó (con el cronómetro);
+   * mientras dura, el ritmo cuenta atrás y el desplazamiento automático espera. Devuelve {bloque, t0, seg, etiqueta} o null.
+   */
+  actualizarSilencio() {
+    const plan = this.plan;
+    if (!plan || !plan.silencios || !plan.silencios.size || !(timer.running || timer.elapsed > 0)) { this.silencio = null; return null; }
+    const b = this.bloqueActual();
+    const s = b != null ? plan.silencios.get(b) : null;
+    if (!s) { this.silencio = null; return null; }
+    if (!this.silencio || this.silencio.bloque !== b) this.silencio = { bloque: b, t0: timer.ms(), seg: s.seg, etiqueta: s.etiqueta };
+    return this.silencio;
+  },
+  silencioRestante() { const s = this.silencio; return s ? Math.max(0, s.seg - (timer.ms() - s.t0) / 1000) : 0; },
 
   /** Bloque de «Duración del discurso» del panel Texto y tiempo. */
   timeGroup() {
@@ -3970,7 +4070,10 @@ const presentar = {
     const a = this.auto;
     const palabras = contarPalabras(reader.contentEl.textContent || "");
     const objetivo = (reader.plan && reader.plan.objetivoSeg) || (Number(reader.item && reader.item.target) || 0) * 60;
-    a.wpm = clamp(Math.round(objetivo && palabras ? palabras / (objetivo / 60) : ppm()), 40, 300);
+    // Lo que no hablas tú (respuestas, vídeos) ni cuenta en el tiempo ni en las palabras: el texto va al ritmo de lo que dices
+    const hablaSeg = Math.max(30, objetivo - ((reader.plan && reader.plan.noHablaSeg) || 0));
+    const hablaPal = Math.max(1, palabras - ((reader.plan && reader.plan.palabrasNoHabla) || 0));
+    a.wpm = clamp(Math.round(objetivo && palabras ? hablaPal / (hablaSeg / 60) : ppm()), 40, 300);
     a.medido = 0;
     a.pos = reader.scrollEl.scrollTop;
     a.ultimo = performance.now();
@@ -3990,7 +4093,10 @@ const presentar = {
     const dt = Math.min(100, t - a.ultimo) / 1000;
     a.ultimo = t;
     // Si te sigue la voz, el texto lo mueve tu voz: el desplazamiento automático espera
-    const mover = timer.running && settings.presDesplazar !== false && !voz.activo && !a.tocando && t > a.esperaHasta && $("#overlay").hidden;
+    // En un bloque «No hablo yo» el texto espera lo que dura (respuestas, vídeo…) y sigue solo al acabar
+    if (t - (a.silencioT || 0) > 250) { a.silencioT = t; reader.actualizarSilencio(); }
+    const enSilencio = !!reader.silencio && reader.silencioRestante() > 0;
+    const mover = timer.running && settings.presDesplazar !== false && !voz.activo && !a.tocando && t > a.esperaHasta && $("#overlay").hidden && !enSilencio;
     if (mover) {
       if (t - a.medido > 1000) this.autoMedir();
       if (Math.abs(sc.scrollTop - a.pos) > 3) a.pos = sc.scrollTop; // lo ha movido la persona o el tamaño de letra
@@ -4621,6 +4727,7 @@ const editor = {
       minutos: () => this.minutosParte(),
       reparto: () => abrirReparto("editor"),
       bosquejo: () => this.insertarBosquejo(),
+      sinhablar: () => this.insertarSinHablar(),
       pausa: () => this.insertarPausa(),
       versiculo: () => this.textoBiblico(),
       versiones: () => this.abrirVersiones(),
@@ -5204,6 +5311,34 @@ const editor = {
       this.lateral.rellenar();
       toast("Bosquejo añadido.", { action: "Deshacer", ms: 6000, onAction: () => { this.ponerHtml(antes); this.markDirty(); this.lateral.rellenar(); } });
     } });
+  },
+  /** Discurso → «Tiempo sin hablar»: un bloque «No hablo yo» (respuestas del público, demostración…) con su tiempo fijo, detrás del párrafo del cursor. */
+  insertarSinHablar() {
+    const r0 = this.rango();
+    let b0 = r0 ? r0.startContainer : null;
+    if (b0 && b0.nodeType === 3) b0 = b0.parentNode;
+    while (b0 && b0.parentNode !== this.area) b0 = b0.parentNode;
+    const texto = el("input", { type: "text", value: "Respuestas del público", autocomplete: "off", "aria-label": "Qué es" });
+    const tiempo = el("input", { type: "text", value: fmt(Math.max(15, Number(settings.respuestaSeg) || 60)), autocomplete: "off", inputmode: "text", "aria-label": "Cuánto dura: escribe 2 min, 1:30 o 90 s" });
+    const ok = () => {
+      const seg = parsearTiempo(tiempo.value);
+      if (!seg || seg < 5) { toast("No entiendo ese tiempo. Escribe, por ejemplo, 2 min, 1:30 o 90 s."); return; }
+      closeSheet();
+      const antes = this.area.innerHTML;
+      const blq = crearSinHablar(texto.value.trim() || "Respuestas del público", seg);
+      if (b0 && b0.parentNode === this.area) b0.after(blq); else this.area.append(blq);
+      this.markDirty(); this.pintarTiempo(); this.lateral.rellenar();
+      toast("Añadido: es tiempo en el que no hablas. El total cuadra en «Reparto del tiempo».", { action: "Deshacer", ms: 6000, onAction: () => { this.ponerHtml(antes); this.markDirty(); this.pintarTiempo(); this.lateral.rellenar(); } });
+    };
+    tiempo.addEventListener("keydown", (e) => { if (e.key === "Enter") ok(); });
+    openSheet([
+      el("h2", { text: "Tiempo en el que no hablo yo" }),
+      el("p", { class: "small-print", text: "Se añade un bloque con su tiempo fijo (respuestas del público, una demostración, un vídeo…) para que el total del discurso cuadre. El ritmo y el desplazamiento automático no lo cuentan como habla." }),
+      el("div", { class: "chips" }, ["Respuestas del público", "Demostración", "Vídeo", "Ejemplo"].map((t) => el("button", { class: "chip", type: "button", text: t, onclick: () => { texto.value = t; } }))),
+      texto, el("label", { class: "rep-dur" }, el("span", { text: "Cuánto dura" }), tiempo),
+      el("div", { class: "actions" }, el("button", { class: "action primary", text: "Añadir", onclick: ok }), el("button", { class: "action plain", text: "Cancelar", onclick: () => closeSheet() })),
+    ]);
+    setTimeout(() => { tiempo.focus(); tiempo.select(); }, 80);
   },
   insertarIndice() {
     const tits = [...this.area.querySelectorAll("h1, h2, h3")].filter((h) => h.textContent.trim());
@@ -6035,6 +6170,7 @@ const disenoPC = {
     return [
       ["Archivo", [
         { label: "Nuevo discurso…", atajo: k("Ctrl+N"), run: nuevoDiscurso },
+        { label: "Nuevo discurso desde un bosquejo…", run: () => bosquejoDialog() },
         { label: "Nueva nota", run: () => newItem("notes") },
         { label: "Abrir un Word…", atajo: k("Ctrl+O"), run: abrirWord },
         "-",
@@ -6373,7 +6509,7 @@ const disenoPC = {
     const todos = [...docs.map((it) => ["docs", it]), ...notes.map((it) => ["notes", it])]
       .map(([kind, it]) => ({ kind, it, titulo: it.title || "Sin título", texto: htmlToText(it.html || "") }));
     const ordenes = [
-      { t: "Nuevo discurso", run: nuevoDiscurso }, { t: "Nueva nota", run: () => newItem("notes") },
+      { t: "Nuevo discurso", run: nuevoDiscurso }, { t: "Nuevo discurso desde un bosquejo", run: () => bosquejoDialog() }, { t: "Nueva nota", run: () => newItem("notes") },
       { t: "Abrir un Word", run: () => abrirWord() }, { t: "Hacer copia de seguridad", run: () => exportBackup() },
       { t: "Ajustes", run: openSettings }, { t: "Guía de Atril", run: () => abrirGuia() },
       { t: "Letra, tema y duración", run: openAaSheet },

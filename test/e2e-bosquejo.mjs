@@ -38,6 +38,8 @@ const tiempoParte = (page, k) => page.$$eval(".sheet .rep-parte", (cs, k) => cs[
   await page.waitForSelector(".sheet textarea");
   ok("«Desde un bosquejo» está en Nuevo, con su cuadro para pegar", await page.isVisible(".sheet textarea") && await page.isVisible(".sheet >> text=Pegar el bosquejo copiado"));
   await page.fill(".sheet textarea", BOSQUEJO);
+  ok("Por defecto pone respuestas del público detrás de cada pregunta (casilla marcada) y lo cuenta en el resumen", (await page.isChecked("#bosquejo-resp")) && /Con 2:00 de respuestas del público/.test(await page.textContent(".sheet .small-print[aria-live]")));
+  await page.uncheck("#bosquejo-resp"); // el resto de esta prueba es con el bosquejo tal cual, sin respuestas
   const resumen = await page.textContent(".sheet .small-print[aria-live]");
   ok("Dice qué ha entendido: 2 partes (12 + 8 = 20 min), 7 puntos, 4 preguntas y 2 instrucciones", /2 partes \(12 \+ 8 = 20 min\), 7 puntos, 4 preguntas al público y 2 instrucciones/.test(resumen), resumen);
   await page.waitForTimeout(500);
@@ -91,9 +93,47 @@ const tiempoParte = (page, k) => page.$$eval(".sheet .rep-parte", (cs, k) => cs[
   // Por igual con respuestas del público
   await page.click(".sheet .rep-resp .rep-paso[aria-label*='más']");
   ok("Se puede cambiar el tiempo de respuestas del público (de 0:30 a 0:45)", (await page.textContent(".sheet .rep-resp .rep-tiempo")) === "0:45");
-  await page.click(".sheet >> text=Repartir por igual");
+  await page.click(".sheet >> text=Poner respuestas tras cada pregunta");
   const filas = await page.$$eval(".sheet .rep-parte", (cs) => [...cs[0].querySelectorAll(".rep-fila")].map((f) => ({ t: f.querySelector(".rep-tipo").textContent, s: f.querySelector(".rep-tiempo").firstChild.textContent })));
-  ok("Por igual: cada pregunta se queda con sus 0:45 de respuestas, el vídeo con su 2:05 y la parte suma 12:30", filas.filter((x) => x.t === "Pregunta").every((x) => x.s === "0:45") && filas.map((x) => seg(x.s)).reduce((a, b) => a + b, 0) === 750, filas.map((x) => x.s).join(" "));
+  ok("Poner respuestas tras cada pregunta: 4 bloques «No hablo» de 0:45 y el vídeo con su 2:05; la parte sigue sumando 12:30", filas.filter((x) => x.t === "No hablo").length === 4 && filas.filter((x) => x.t === "No hablo").every((x) => x.s === "0:45") && filas.find((x) => x.t === "Vídeo").s === "2:05" && filas.map((x) => seg(x.s)).reduce((a, b) => a + b, 0) === 750, filas.map((x) => x.t[0] + x.s).join(" "));
+  const hablo = await page.textContent(".sheet .rep-hablo");
+  ok("Arriba se ve cómo cuadra: «Hablo yo», «No hablo yo» y el total", /Hablo yo 14:55/.test(hablo) && /No hablo yo 5:05/.test(hablo) && /Total 20:00/.test(hablo), hablo);
+  const enTexto = await page.evaluate(() => [...document.querySelectorAll("#editor p.publico")].map((p) => p.textContent));
+  ok("En el propio texto del discurso salen como «Respuestas del público (0:45)», detrás de cada pregunta", enTexto.length === 4 && enTexto.every((x) => x === "Respuestas del público (0:45)") && await page.evaluate(() => [...document.querySelectorAll("#editor p.pregunta")].every((q) => q.nextElementSibling && q.nextElementSibling.classList.contains("publico"))), enTexto.join(" | "));
+  await page.click(".sheet >> text=Repartir por igual");
+  const igual = await tiemposFilas(page, 0);
+  ok("Por igual no toca lo que no hablas: las respuestas siguen en 0:45 y la parte suma 12:30", igual.map(seg).reduce((a, b) => a + b, 0) === 750 && igual.filter((x) => x === "0:45").length >= 4, igual.join(" "));
+  // --- Tiempo exacto escrito, «No hablo yo» en cualquier bloque ---
+  const fila0 = page.locator(".sheet .rep-parte").first().locator(".rep-fila").nth(0);
+  await fila0.locator(".rep-editable").click();
+  await page.fill(".sheet .rep-input", "2 min");
+  await page.press(".sheet .rep-input", "Enter");
+  const exacto = await tiemposFilas(page, 0);
+  ok("Tocar el tiempo de un punto y escribir «2 min» lo deja en 2:00 (sin dar muchas veces a +), y la parte sigue sumando", exacto[0] === "2:00" && exacto.map(seg).reduce((a, b) => a + b, 0) === 750, exacto.join(" "));
+  await page.locator(".sheet .rep-parte").first().locator(".rep-cab .rep-editable").click();
+  await page.fill(".sheet .rep-input", "10:30");
+  await page.press(".sheet .rep-input", "Enter");
+  ok("Escribir «10:30» en una parte la deja en 10:30 y las demás compensan (total 20:00)", (await tiempoParte(page, 0)) === "10:30" && (await tiempoParte(page, 1)) === "9:30");
+  await page.locator(".sheet .rep-parte").first().locator(".rep-cab .rep-editable").click();
+  await page.fill(".sheet .rep-input", "hola");
+  await page.press(".sheet .rep-input", "Enter");
+  ok("Un tiempo que no se entiende avisa y no cambia nada", (await tiempoParte(page, 0)) === "10:30" && (await page.textContent(".toast")).includes("No entiendo"));
+  // Marcar un punto como «No hablo yo»
+  const nPuntoAntes = (await tiemposFilas(page, 0)).length;
+  await page.locator(".sheet .rep-parte").first().locator(".rep-fila").nth(1).locator(".rep-mas").click();
+  await page.click(".sheet .rep-opcion >> text=Marcar «No hablo yo»");
+  const tiposDespues = await page.$$eval(".sheet .rep-parte", (cs) => [...cs[0].querySelectorAll(".rep-fila")].map((f) => f.querySelector(".rep-tipo").textContent));
+  ok("Marcar un punto como «No hablo yo» lo convierte en bloque de tiempo fijo (queda en el texto con su tiempo)", tiposDespues[1] === "No hablo" && await page.evaluate(() => document.querySelectorAll("#editor p.publico").length === 5 && /\(\d+:\d\d\)$/.test(document.querySelectorAll("#editor p.publico")[0].textContent)), tiposDespues.join(","));
+  // Añadir un bloque «No hablo yo» a una parte con el formulario
+  await page.locator(".sheet .rep-parte").nth(1).locator("text=+ No hablo yo").click();
+  await page.click(".sheet .rep-forma .chip >> text=Demostración");
+  await page.fill(".sheet .rep-forma label input", "3 min");
+  await page.click(".sheet .rep-forma >> text=Añadir");
+  const dem = await page.evaluate(() => [...document.querySelectorAll("#editor p.publico")].map((p) => p.textContent).pop());
+  const hablo2 = await page.textContent(".sheet .rep-hablo");
+  ok("«+ No hablo yo» añade una «Demostración (3:00)» al final de la parte; el total sigue en 20:00 y se ve cuánto no hablas", dem === "Demostración (3:00)" && /Total 20:00/.test(hablo2) && (await tiempoParte(page, 1)) === "9:30", `${dem} | ${hablo2}`);
+  // Volver a lo de antes para no tocar el resto de la prueba
+  for (let i = 0; i < 4; i++) await page.click(".sheet >> text=Deshacer");
   // Según lo que he escrito: se escribe en el hueco del primer punto y ese punto gana tiempo
   await page.click(".sheet >> text=Cerrar");
   await page.evaluate(() => { const hueco = document.querySelector("#editor p.punto + p"); hueco.textContent = Array.from({ length: 90 }, (_, i) => "palabra" + i).join(" "); document.querySelector("#editor").dispatchEvent(new Event("input", { bubbles: true })); });

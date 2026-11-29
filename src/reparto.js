@@ -98,6 +98,102 @@ export function repartirPuntos(raiz, kp, modo, { respuesta = 0 } = {}) {
   return cambios;
 }
 
+/** Tras cambiar lo que no habla él (un bloque nuevo, otro tiempo): los puntos con tiempo escrito se reescalan para que la parte siga sumando lo mismo. */
+export function normalizarPartes(raiz) {
+  for (const p of leerPartes(raiz)) {
+    const nu = reescalar(p.unidades, p.seg, p.seg);
+    if (nu) escribirUnidades(p, nu);
+  }
+}
+
+/** Pone un tiempo exacto (segundos) a una parte: las demás compensan. Devuelve los segundos que ha quedado (puede ser menos si no cabe). */
+export function fijarTiempoParte(raiz, kp, seg) {
+  const partes = leerPartes(raiz);
+  const p = partes[kp];
+  if (!p) return null;
+  const nuevo = Math.max(MIN_PARTE, Math.round(seg / 6) * 6); // el título guarda décimas de minuto (6 s)
+  if (nuevo !== p.seg) moverParteTiempo(raiz, kp, nuevo - p.seg);
+  return leerPartes(raiz)[kp].seg;
+}
+
+/** Pone un tiempo exacto a un punto o pregunta (los siguientes compensan) o a un bloque «No hablo yo» (la parte se reajusta). Devuelve lo que ha quedado. */
+export function fijarTiempoPunto(raiz, kp, ku, seg) {
+  const p = leerPartes(raiz)[kp];
+  const u = p && p.unidades[ku];
+  if (!u) return null;
+  seg = Math.max(5, Math.round(seg));
+  if (u.tipo === "publico") {
+    ponerMarca(bloqueDe(p, u), seg);
+    normalizarPartes(raiz);
+    return seg;
+  }
+  if (u.fijo) return u.fijo; // un vídeo lleva su duración
+  const { segs } = tiemposDeParte(p.unidades, p.seg);
+  if (seg !== segs[ku]) moverPunto(raiz, kp, ku, seg - segs[ku]);
+  const q = leerPartes(raiz)[kp];
+  return tiemposDeParte(q.unidades, q.seg).segs[ku];
+}
+
+/** Marca un punto, pregunta o instrucción como «No hablo yo»: pasa a ser un bloque de tiempo fijo (el que tenía ahora). */
+export function marcarSinHablar(raiz, kp, ku) {
+  const p = leerPartes(raiz)[kp];
+  const u = p && p.unidades[ku];
+  if (!u || u.fijo) return false;
+  const { segs } = tiemposDeParte(p.unidades, p.seg);
+  const b = bloqueDe(p, u);
+  b.className = "publico";
+  ponerMarca(b, segs[ku]);
+  normalizarPartes(raiz);
+  return true;
+}
+/** Al revés: un bloque «No hablo yo» pasa a ser un punto normal (con su tiempo escrito). */
+export function marcarHablo(raiz, kp, ku) {
+  const p = leerPartes(raiz)[kp];
+  const u = p && p.unidades[ku];
+  if (!u || u.tipo !== "publico") return false;
+  bloqueDe(p, u).className = "punto";
+  normalizarPartes(raiz);
+  return true;
+}
+/** Quita un bloque «No hablo yo» del texto. */
+export function quitarSinHablar(raiz, kp, ku) {
+  const p = leerPartes(raiz)[kp];
+  const u = p && p.unidades[ku];
+  if (!u || u.tipo !== "publico") return false;
+  bloqueDe(p, u).remove();
+  return true;
+}
+/** Bloque «No hablo yo» (p.publico) con su texto y tiempo. */
+export function crearSinHablar(texto, seg) {
+  const b = document.createElement("p");
+  b.className = "publico";
+  b.textContent = `${texto || "Respuestas del público"} (${fmt(seg)})`;
+  return b;
+}
+/** Añade un bloque «No hablo yo» detrás del punto ku de la parte kp (o al final de la parte si ku es null). */
+export function anadirSinHablar(raiz, kp, ku, texto, seg) {
+  const partes = leerPartes(raiz);
+  const p = partes[kp];
+  if (!p) return false;
+  const b = crearSinHablar(texto, seg);
+  if (ku != null && p.unidades[ku]) bloqueDe(p, p.unidades[ku]).after(b);
+  else {
+    const sig = partes[kp + 1];
+    if (sig) sig.h.before(b); else raiz.append(b);
+  }
+  normalizarPartes(raiz);
+  return true;
+}
+/** Detrás de cada pregunta que aún no tiene respuestas, un bloque «Respuestas del público». Devuelve cuántos ha puesto. */
+export function anadirRespuestas(raiz, seg) {
+  let n = 0;
+  for (const p of leerPartes(raiz)) for (const u of p.unidades) {
+    if (u.pregunta && !u.conRespuestas) { bloqueDe(p, u).after(crearSinHablar("Respuestas del público", seg)); n++; }
+  }
+  if (n) normalizarPartes(raiz);
+  return n;
+}
+
 /** Quita los tiempos de los puntos de una parte (vuelven a ser «automáticos»). */
 export function quitarMarcas(raiz) {
   for (const p of leerPartes(raiz)) p.unidades.forEach((u) => { if (u.seg != null) ponerMarca(bloqueDe(p, u), null); });

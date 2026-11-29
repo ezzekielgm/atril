@@ -10,6 +10,7 @@
 export const PASO = 30;        // segundos que mueven los botones − y +
 export const MIN_UNIDAD = 15;  // un punto no baja de esto
 export const MIN_PARTE = 30;   // una parte no baja de esto
+export const SEG_PUBLICO = 60; // lo que dura un bloque «No hablo yo» sin tiempo escrito
 export const GRANO = 5;        // los repartos automáticos van de 5 en 5 segundos
 
 export const MARCA = /\s*\((\d{1,2}):(\d{2})\)\s*$/;
@@ -47,7 +48,8 @@ export function duracionVideo(texto) {
 
 /**
  * ¿Qué es este bloque dentro del reparto? null (texto propio, lo que escribe él), o
- * {tipo: "punto" | "pregunta" | "instruccion" | "video", fijo: segundos | null}.
+ * {tipo: "punto" | "pregunta" | "instruccion" | "video" | "publico", fijo: segundos | null}. Un vídeo y un bloque «publico» («No hablo yo») llevan
+ * su tiempo fijo: es tiempo en el que no habla él.
  * Las instrucciones de solo leer un texto («[lee Romanos 2:21]») no llevan tiempo propio.
  */
 export function unidadDeBloque(tag, clase, texto) {
@@ -55,6 +57,8 @@ export function unidadDeBloque(tag, clase, texto) {
   const cs = String(clase || "").split(/\s+/);
   if (cs.includes("punto")) return { tipo: "punto", fijo: null };
   if (cs.includes("pregunta")) return { tipo: "pregunta", fijo: null };
+  // «No hablo yo» (respuestas del público, una demostración…): su tiempo es fijo y es el que lleva escrito al final (1:00 si no lleva ninguno)
+  if (cs.includes("publico")) return { tipo: "publico", fijo: marcaDe(texto) || SEG_PUBLICO };
   if (cs.includes("instruccion")) {
     const v = duracionVideo(texto);
     if (v) return { tipo: "video", fijo: v };
@@ -136,13 +140,15 @@ export function mover(segs, fijo, k, delta, min = MIN_UNIDAD) {
   return r;
 }
 
+/** Una pregunta que ya tiene debajo su bloque de respuestas solo necesita el tiempo de leerla: pesa menos. */
+const pesoBase = (u) => (u.conRespuestas ? 0.4 : 1);
 /** «Repartir por igual»: cada pregunta se queda con el tiempo de respuestas del público; el resto, a partes iguales. */
 export function repartoIgual(unidades, total, { respuesta = 0 } = {}) {
-  return repartoPesos(unidades, total, unidades.map(() => 1), { respuesta });
+  return repartoPesos(unidades, total, unidades.map(pesoBase), { respuesta });
 }
 /** «Según lo que he escrito»: más tiempo a los puntos en los que ha escrito más (cuentan un poco las palabras del propio punto). */
 export function repartoEscrito(unidades, total, { respuesta = 0 } = {}) {
-  return repartoPesos(unidades, total, unidades.map((u) => (u.escritas || 0) + 0.35 * (u.palabras || 0) + 1), { respuesta });
+  return repartoPesos(unidades, total, unidades.map((u) => ((u.escritas || 0) + 0.35 * (u.palabras || 0) + 1) * (u.conRespuestas ? 0.4 : 1)), { respuesta });
 }
 function repartoPesos(unidades, total, pesos, { respuesta }) {
   const fijos = sum(unidades.map((u) => u.fijo || 0));
@@ -190,10 +196,28 @@ export function unidadesDeRango(bloques, desde, hasta, contar) {
     const b = bloques[i], texto = b.textContent || "";
     const u = unidadDeBloque(b.tagName, b.className, texto);
     if (u) {
-      res.push({ i, tipo: u.tipo, fijo: u.fijo, seg: u.fijo ? null : marcaDe(texto), palabras: contar(sinMarca(texto)), escritas: 0, pregunta: u.tipo === "pregunta", texto: sinMarca(texto).trim() });
-    } else if (res.length && !/^H[1-4]$/.test(b.tagName) && !/\b(versiculo|instruccion|punto|pregunta)\b/.test(b.className || "")) {
+      const sig = bloques[i + 1];
+      res.push({ i, tipo: u.tipo, fijo: u.fijo, seg: u.fijo ? null : marcaDe(texto), palabras: contar(sinMarca(texto)), escritas: 0, pregunta: u.tipo === "pregunta",
+        conRespuestas: u.tipo === "pregunta" && !!sig && /\bpublico\b/.test(sig.className || ""), texto: sinMarca(texto).trim() });
+    } else if (res.length && !/^H[1-4]$/.test(b.tagName) && !/\b(versiculo|instruccion|punto|pregunta|publico)\b/.test(b.className || "")) {
       res[res.length - 1].escritas += contar(texto);
     }
   }
   return res;
 }
+
+/** «3», «3 min», «3,5», «1:30», «90 s», «2 min 30 s», «1h» → segundos (un número solo son minutos), o null si no se entiende. */
+export function parsearTiempo(texto) {
+  const t = String(texto || "").trim().toLowerCase().replace(",", ".");
+  if (!t) return null;
+  let m = /^(\d{1,3}):(\d{1,2})$/.exec(t);
+  if (m) return Number(m[2]) < 60 ? Number(m[1]) * 60 + Number(m[2]) : null;
+  m = /^(\d+(?:\.\d+)?)$/.exec(t);
+  if (m) return Math.round(Number(m[1]) * 60);
+  m = /^(?:(\d+(?:\.\d+)?)\s*(?:h|horas?))?\s*(?:(\d+(?:\.\d+)?)\s*(?:m|min|mins|minutos?)\.?)?\s*(?:(\d+(?:\.\d+)?)\s*(?:s|seg|segs|segundos?)\.?)?$/.exec(t);
+  if (m && (m[1] || m[2] || m[3])) return Math.round(Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0));
+  return null;
+}
+
+/** Lo que no habla él en una parte o en todo el discurso: la suma de los vídeos y bloques «No hablo yo». unidades: las de unidadesDeRango. */
+export const sinHablar = (unidades) => unidades.reduce((a, u) => a + (u.tipo === "video" || u.tipo === "publico" ? u.fijo || 0 : 0), 0);

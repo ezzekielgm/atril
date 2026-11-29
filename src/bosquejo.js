@@ -9,6 +9,7 @@
 //   lo demás (notas suyas, listas numeradas) queda como texto normal.
 // Las citas se quedan como texto: el lector las enlaza como en el resto de Atril.
 
+const fmtSeg = (seg) => `${Math.floor(seg / 60)}:${String(Math.round(seg) % 60).padStart(2, "0")}`;
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const MAYUS = "A-ZÁÉÍÓÚÜÑ";
 const MARCA_PARTE = /\(\s*(\d{1,3}(?:[.,]\d)?)\s*(?:mins?|minutos?)\.?\s*\)/gi;
@@ -158,15 +159,17 @@ function htmlBloque(b, { hueco = true } = {}) {
  * El discurso: título opcional (h1), lo de antes de la primera parte, y cada parte con su título «(N min)».
  * Devuelve {html, titulo, minutos (suma), partes: [{titulo, minutos, puntos}], puntos}.
  */
-export function bosquejoAHtml(entrada, { titulo = "" } = {}) {
+export function bosquejoAHtml(entrada, { titulo = "", respuestaSeg = 0 } = {}) {
   const b = typeof entrada === "string" ? parsearBosquejo(entrada) : entrada;
   const out = [];
   const nombre = titulo.trim() || (b.partes[0] ? enMinusculas(b.partes[0].titulo) : "");
   if (titulo.trim()) out.push(`<h1>${esc(titulo.trim())}</h1>`);
-  for (const x of b.previo) out.push(htmlBloque(x));
+  // Con `respuestaSeg`, detrás de cada pregunta va un bloque «No hablo yo» (respuestas del público) con ese tiempo fijo
+  const conRespuestas = (x) => htmlBloque(x) + (respuestaSeg > 0 && x.tipo === "pregunta" ? `<p class="publico">Respuestas del público (${fmtSeg(respuestaSeg)})</p>` : "");
+  for (const x of b.previo) out.push(conRespuestas(x));
   for (const p of b.partes) {
     out.push(`<h2>${esc(p.titulo)} (${minutosTexto(p.minutos)} min)</h2>`);
-    for (const x of p.bloques) out.push(htmlBloque(x));
+    for (const x of p.bloques) out.push(conRespuestas(x));
   }
   const contar = (bs, tipo) => bs.filter((x) => x.tipo === tipo).length;
   return {

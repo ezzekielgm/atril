@@ -1,5 +1,5 @@
 // Tiempo del discurso: duración estimada, plan por partes y ritmo (adelantado / retrasado).
-import { tiemposDeParte, unidadesDeRango } from "./reparto-motor.js";
+import { tiemposDeParte, unidadesDeRango, sinHablar } from "./reparto-motor.js";
 
 export const PALABRAS_POR_MINUTO = 130; // ritmo habitual hablando en público en español
 
@@ -95,7 +95,12 @@ export function crearPlan(bloques, objetivoMin) {
     });
     if (!hayPuntos) tramos = null;
   }
-  return { secciones, tramos, totalPalabras: total, inicioBloque: inicio, palabrasBloque: palabras, porPartes: partes.length > 0, objetivoSeg, sumaPartesSeg: t };
+  // Lo que no habla él (respuestas del público, vídeos, demostraciones): bloque → {seg, etiqueta}. No cuenta como habla en el ritmo ni en la velocidad del texto.
+  const silencios = new Map();
+  const todas = unidadesDeRango(bloques, 0, bloques.length, contarPalabras);
+  for (const u of todas) if (u.tipo === "video" || u.tipo === "publico") silencios.set(u.i, { seg: u.fijo, etiqueta: u.tipo === "video" ? "Vídeo" : (u.texto || "Respuestas").replace(/\s*[:.]\s*$/, "").slice(0, 32), palabras: u.palabras });
+  const noHablaSeg = sinHablar(todas), palabrasNoHabla = todas.filter((u) => silencios.has(u.i)).reduce((a, u) => a + u.palabras, 0);
+  return { secciones, tramos, silencios, noHablaSeg, palabrasNoHabla, totalPalabras: total, inicioBloque: inicio, palabrasBloque: palabras, porPartes: partes.length > 0, objetivoSeg, sumaPartesSeg: t };
 }
 
 /** Segundos en los que, según el plan, deberías ir por esta palabra. */

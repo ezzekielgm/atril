@@ -79,7 +79,7 @@ export function clasesDeBloque(clase, textAlign, { tipos = false } = {}) {
   const sang = s ? "sang-" + Math.min(MAX_SANGRIA, Number(s[1])) : "";
   const inter = tokens.find((t) => INTERLINEADOS.some((i) => i.clase === t)) || "";
   // Tipo de párrafo del bosquejo (solo en <p>): punto, pregunta al público o instrucción
-  const tipo = tipos ? tokens.find((t) => /^(punto|pregunta|instruccion)$/.test(t)) || "" : "";
+  const tipo = tipos ? tokens.find((t) => /^(punto|pregunta|instruccion|publico)$/.test(t)) || "" : "";
   return [tipo, al, sang, inter].filter(Boolean).join(" ");
 }
 

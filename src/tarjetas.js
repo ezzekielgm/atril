@@ -1,5 +1,6 @@
 // División del discurso en tarjetas (modo tarjetas) y en partes (ensayos), y tiempo estimado por parte.
 import { crearPlan, contarPalabras, tituloSinMinutos } from "./tiempo.js";
+import { unidadesDeRango, sinHablar } from "./reparto-motor.js";
 
 const NIVEL = { H1: 1, H2: 2, H3: 3, H4: 4 };
 
@@ -65,14 +66,19 @@ export function estimarPartes(bloques, objetivoMin, ppm) {
   const plan = crearPlan(lista, Number(objetivoMin) || 0);
   const partes = partesDelDiscurso(lista.map((b) => ({ tag: b.tagName, texto: b.textContent || "" })), plan, tituloSinMinutos);
   const seg = (p) => Math.round((p / ppm) * 60);
+  // Lo que no habla él (respuestas del público, vídeos): se suma con su tiempo fijo y sus palabras no cuentan como habla
+  const sil = unidadesDeRango(lista, 0, lista.length, contarPalabras).filter((u) => u.tipo === "video" || u.tipo === "publico");
+  const silTotal = sinHablar(sil), palSil = sil.reduce((a, u) => a + u.palabras, 0);
   return {
     palabras: total,
-    seg: seg(total),
+    seg: seg(total - palSil) + silTotal,
+    sinHablarSeg: silTotal,
     objetivoSeg: plan ? Math.round(plan.objetivoSeg) : null,
     partes: partes.map((p, k) => {
       const fin = k + 1 < partes.length ? partes[k + 1].bloque : lista.length;
       const palabras = palabrasBloque.slice(p.bloque, fin).reduce((a, b) => a + b, 0);
-      return { titulo: p.titulo, palabras, seg: seg(palabras), objetivoSeg: p.objetivoSeg };
+      const enParte = sil.filter((u) => u.i >= p.bloque && u.i < fin);
+      return { titulo: p.titulo, palabras, seg: seg(palabras - enParte.reduce((a, u) => a + u.palabras, 0)) + sinHablar(enParte), sinHablarSeg: sinHablar(enParte), objetivoSeg: p.objetivoSeg };
     }),
   };
 }
