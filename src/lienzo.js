@@ -56,6 +56,7 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
   let suave = crearSuavizador(nivelSuave), ultimoUpLapiz = null;
   // Datos CRUDOS de lo que entrega el lápiz (para el diagnóstico): estadísticas del trazo y los últimos trazos tal cual llegaron
   let est = null, crudos = [], ultimosCrudos = [];
+  const sonda = { tn: 0, tfrac: 0, tx: [], pn: 0, pfrac: 0, ofrac: 0 }; // ¿Las coordenadas de los toques (touch) llegan con decimales, a diferencia de las del puntero?
   let cambios = false;
   let modo = conTexto && modoInicial === "texto" ? "texto" : "tinta";
 
@@ -163,6 +164,7 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
       `DIAGNÓSTICO · solo lápiz: ${soloLapiz ? "sí" : "no"} · lápiz visto: ${lapizVisto ? "sí" : "no"} · modo: ${modo} · herramienta: ${herramienta}`,
       `down ${c.down} · move ${c.move} (agrupados: ${c.agrupados}) · up ${c.up} · CANCEL lápiz ${c.cancel} · CANCEL dedo ${c.cancelDedo} · perdido ${c.lost} · ignorados ${c.ignorados} · rebotes ${c.rebotes}`,
       `suavizado: ${["nada", "medio", "fuerte"][nivelSuave]}` + (est && est.n ? ` · último trazo, datos CRUDOS: ${est.n} puntos · coordenadas enteras ${Math.round((100 * est.enteras) / est.n)}% · separación media ${f(est.dist / Math.max(1, est.n - 1), 2)} px · salto máx. ${f(est.salto, 1)} px · intervalo medio ${f(est.dt / Math.max(1, est.n - 1), 1)} ms · presión ${f(est.pmin)}–${f(est.pmax)}${est.pmax - est.pmin < 0.02 ? " (PLANA)" : ""}` : ""),
+      `SONDA coordenadas: puntero del lápiz con decimales en pageX/Y ${sonda.pfrac}/${sonda.pn}, screenX/Y ${sonda.ofrac}/${sonda.pn} · toques (touchmove) del lápiz con decimales ${sonda.tfrac}/${sonda.tn}` + (sonda.tx.length ? ` · ejemplo ${sonda.tx.slice(-3).map((q) => q[0] + "," + q[1]).join(" | ")}` : ""),
       `trazos ${trazos.length} · puntos del último ${trazos.length ? trazos[trazos.length - 1].p.length / 3 : 0} · ${devicePixelRatio}x · ${navigator.maxTouchPoints} toques`,
       ...diag.lineas,
     ].join("\n");
@@ -174,7 +176,7 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
       diag.caja = h("pre", { class: "lz-diag", "aria-live": "off" });
       const copiar = btn({ class: "lz-diag-copiar", onclick: async () => { try { await navigator.clipboard.writeText(diag.caja.textContent); copiar.textContent = "Copiado"; } catch { copiar.textContent = "No se pudo copiar"; } setTimeout(() => { copiar.textContent = "Copiar"; }, 1500); } }, "Copiar");
       const copiarDatos = btn({ class: "lz-diag-copiar", onclick: async () => {
-        const datos = JSON.stringify({ ua: navigator.userAgent, dpr: devicePixelRatio, ancho: Math.round(svg.getBoundingClientRect().width), suavizado: nivelSuave, trazos: ultimosCrudos.map((t) => ({ tipo: t.pt, suave: t.suave, n: t.n, puntos_x_y_ms_presion: t.p })) });
+        const datos = JSON.stringify({ ua: navigator.userAgent, dpr: devicePixelRatio, ancho: Math.round(svg.getBoundingClientRect().width), suavizado: nivelSuave, sonda: { ...sonda }, trazos: ultimosCrudos.map((t) => ({ tipo: t.pt, suave: t.suave, n: t.n, puntos_x_y_ms_presion: t.p })) });
         try { await navigator.clipboard.writeText(datos); copiarDatos.textContent = `Copiados (${Math.round(datos.length / 1024)} KB)`; } catch { copiarDatos.textContent = "No se pudo copiar"; } setTimeout(() => { copiarDatos.textContent = "Copiar los últimos trazos (datos)"; }, 2500);
       } }, "Copiar los últimos trazos (datos)");
       diag.envoltorio = h("div", { class: "lz-diag-caja" }, diag.caja, copiar, copiarDatos);
@@ -259,6 +261,7 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
     const ahora = e.timeStamp || performance.now();
     est.n++;
     if (Number.isInteger(e.clientX) && Number.isInteger(e.clientY)) est.enteras++;
+    if (e.pointerType === "pen") { sonda.pn++; if (!Number.isInteger(e.pageX) || !Number.isInteger(e.pageY)) sonda.pfrac++; if (!Number.isInteger(e.screenX) || !Number.isInteger(e.screenY)) sonda.ofrac++; }
     if (est.ux != null) { const d = Math.hypot(e.clientX - est.ux, e.clientY - est.uy); est.dist += d; est.salto = Math.max(est.salto, d); est.dt += ahora - est.ut; }
     est.ux = e.clientX; est.uy = e.clientY; est.ut = ahora;
     if (typeof e.pressure === "number") { est.pmin = Math.min(est.pmin, e.pressure); est.pmax = Math.max(est.pmax, e.pressure); }
@@ -401,6 +404,8 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
   }, { passive: false });
   svg.addEventListener("touchmove", (e) => {
     if (modo === "texto") return;
+    for (const t of e.changedTouches) if (t.touchType === "stylus") { sonda.tn++; if (!Number.isInteger(t.clientX) || !Number.isInteger(t.clientY) || !Number.isInteger(t.pageX) || !Number.isInteger(t.screenX)) sonda.tfrac++; if (sonda.tx.length < 40) sonda.tx.push([Math.round(t.clientX * 1000) / 1000, Math.round(t.clientY * 1000) / 1000, Math.round(e.timeStamp)]); }
+    if (diag.on) pintarDiag();
     if ([...e.changedTouches].some((t) => t.touchType === "stylus") || !soloLapiz) e.preventDefault();
   }, { passive: false });
 
