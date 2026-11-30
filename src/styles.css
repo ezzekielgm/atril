@@ -2023,3 +2023,8 @@ button.rep-editable { background: none; border: 1px dashed var(--border); border
 .rep-hueco { width: 44px; }
 
 .insp-ruta { margin: 2px 0 4px; font: 500 12px/1.35 ui-monospace, Menlo, Consolas, monospace; color: var(--text); overflow-wrap: anywhere; word-break: break-all; }
+
+.lz-suave { display: inline-flex; align-items: center; gap: 4px; }
+.lz-suave .lz-etq { font: 600 13px var(--ui); color: var(--muted); padding: 0 4px; }
+.lz-grupo .lz-suave [aria-pressed="true"], .lz-suave [data-sv][aria-pressed="true"] { background: var(--accent-vivo); color: var(--on-vivo); }
+.lz-diag-copiar + .lz-diag-copiar { margin-left: 8px; }

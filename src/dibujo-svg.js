@@ -52,6 +52,25 @@ export const MIN_DIST = 0.35;
 const GROSOR_BOLI = 0.5; // el bolígrafo se pinta a este número × el grosor guardado (de serie 2,2 → 1,1 de ancho)
 
 /**
+ * Suavizado de la ENTRADA del lápiz (se aplica al escribir, antes de guardar los puntos; lo guardado ya va suavizado, así el trazo
+ * vivo y el guardado siguen siendo idénticos). Es un filtro que sigue despacio los movimientos diminutos (el temblor de coordenadas
+ * redondeadas a píxeles enteros) y rápido los movimientos de verdad. Niveles: 0 nada · 1 medio · 2 fuerte. τ en unidades del dibujo.
+ */
+export const SUAVIZADO = [0, 0.9, 2];
+export function crearSuavizador(nivel) {
+  const tau = SUAVIZADO[nivel] || 0;
+  let fx = null, fy = null;
+  return {
+    filtrar(x, y) {
+      if (!tau || fx == null) { fx = x; fy = y; return [x, y]; }
+      const a = 1 - Math.exp(-Math.hypot(x - fx, y - fy) / tau);
+      fx += (x - fx) * a; fy += (y - fy) * a;
+      return [fx, fy];
+    },
+  };
+}
+
+/**
  * Construye la línea de un trazo punto a punto: la usan igual el trazo vivo del lienzo (canvas, mientras se escribe)
  * y el dibujo guardado (SVG), así lo que se ve al escribir es exactamente lo que queda al levantar el lápiz.
  * La línea pasa por los puntos medios con curvas cuadráticas (como un bolígrafo) y NO se suaviza más: el lápiz ya

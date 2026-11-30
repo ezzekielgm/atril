@@ -47,6 +47,7 @@ async function sesion(viewport, nombre) {
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   await page.goto(URL);
   await page.waitForSelector("#view-home:not([hidden])");
+  await page.evaluate(() => localStorage.setItem("atril.lienzoSuave", "0")); // estas pruebas miden la geometría pura; el suavizado se prueba aparte
   await page.click('[data-tab="notes"]');
   await page.click("#nota-mano");
   await page.waitForSelector(".lienzo .lz-svg");
@@ -189,10 +190,89 @@ async function sesion(viewport, nombre) {
   await ev("pointerdown", { id: 6, tipo: "touch", x: 700, y: 300 }); await ev("pointerup", { id: 6, tipo: "touch", x: 700, y: 300 });
   const d = await page.textContent(".lz-diag");
   ok("El diagnóstico enseña tipo de puntero, presión, inclinación y altitud de cada toque", /pen #12/.test(d) && /presión 0\.31/.test(d) && /inclinación 20°\/-10°/.test(d) && /altitud 0\.90/.test(d), d.split("\n").slice(0, 6).join(" ¦ "));
-  ok("…cuenta los toques, los cancelados y los ignorados, y dice por qué se ignora uno", /CANCEL 1/.test(d) && /ignorados [1-9]/.test(d) && /dedo: mueve la hoja, no pinta/.test(d));
+  ok("…cuenta los toques, los cancelados y los ignorados, y dice por qué se ignora uno", /CANCEL lápiz 1/.test(d) && /CANCEL dedo 0/.test(d) && /ignorados [1-9]/.test(d) && /dedo: mueve la hoja, no pinta/.test(d));
   ok("…y se puede copiar para mandarlo", await page.isVisible(".lz-diag-caja >> text=Copiar"));
   await page.waitForTimeout(300);
   await page.screenshot({ path: `${OUTDIR}/lapiz-diagnostico.png` });
+  await ctx.close();
+}
+
+// ============ Datos reales de Ezequiel (30/11): coordenadas redondeadas, rebote del lápiz, suavizado elegible ============
+{
+  const ctx = await browser.newContext({ viewport: { width: 1080, height: 810 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, userAgent: UA, locale: "es-ES" });
+  await ctx.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => {});
+  const page = await ctx.newPage();
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(URL);
+  await page.waitForSelector("#view-home:not([hidden])");
+  await page.evaluate(() => localStorage.setItem("atril.lienzoModo", "tinta"));
+  await page.click('[data-tab="notes"]');
+  await page.click("#nota-mano");
+  await page.waitForSelector(".lienzo .lz-svg");
+  if ((await page.getAttribute(".lienzo [data-m=tinta]", "aria-pressed")) !== "true") await page.click(".lienzo [data-m=tinta]");
+  ok("Hay un «Suavizado» de tres niveles y, de serie, está en «Medio»", (await page.getAttribute(".lienzo [data-sv='1']", "aria-pressed")) === "true" && (await page.$$(".lienzo [data-sv]")).length === 3);
+  const caja = await page.$eval(".lienzo .lz-svg", (s) => { const r = s.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width }; });
+  const u = caja.w / 1000;
+  // Una «e» de 14 unidades con las coordenadas REDONDEADAS A PÍXELES ENTEROS (lo que se sospecha que entrega Safari con el lápiz)
+  const verdad = (x0, y0) => letraE(x0, y0, 14, 0.4);
+  const escribe = (pts, id) => page.evaluate(({ pts, caja, u, id }) => {
+    const svg = document.querySelector(".lienzo .lz-svg");
+    const at = ([x, y]) => ({ clientX: Math.round(caja.x + x * u), clientY: Math.round(caja.y + y * u), pointerType: "pen", pointerId: id });
+    const ev = (t, p) => { const e = new PointerEvent(t, { ...at(p), bubbles: true, cancelable: true, isPrimary: true, button: 0 }); Object.defineProperty(e, "pressure", { value: 0.12 }); return e; };
+    svg.dispatchEvent(ev("pointerdown", pts[0]));
+    for (let i = 1; i < pts.length; i += 4) { const g = pts.slice(i, i + 4); const e = ev("pointermove", g[g.length - 1]); Object.defineProperty(e, "getCoalescedEvents", { value: () => g.map(at) }); svg.dispatchEvent(e); }
+    svg.dispatchEvent(ev("pointerup", pts[pts.length - 1]));
+  }, { pts, caja, u, id });
+  const rastro = async () => page.$$eval(".lienzo .lz-svg g:not(.lz-pauta) path", (ps) => ps.map((p) => p.getAttribute("d")));
+  const errorDe = (ds, truth) => Math.max(...ds.flatMap((d) => curva(d)).map((p) => dLinea(p, truth)));
+  // nivel «Nada» y nivel «Medio» sobre la misma letra
+  await page.click(".lienzo [data-sv='0']");
+  const e0 = verdad(150, 120); await escribe(e0, 31);
+  const r0 = await rastro();
+  await page.click(".lienzo [data-sv='1']");
+  const e1 = verdad(150, 220); await escribe(e1, 32);
+  const r1 = (await rastro()).slice(r0.length);
+  const err0 = errorDe(r0, e0), err1 = errorDe(r1, e1);
+  ok("Con coordenadas enteras, el suavizado «Medio» acerca la letra a la forma verdadera (menos error que «Nada»)", err1 < err0, `Nada ${err0.toFixed(2)} → Medio ${err1.toFixed(2)} unidades`);
+  ok("…sin deformar la letra pequeña (error máximo < 1,2 unidades en una «e» de 14)", err1 < 1.2, err1.toFixed(2));
+  // El diagnóstico mide lo que llega del lápiz
+  await page.click(".lienzo >> text=Diagnóstico");
+  await escribe(verdad(150, 320), 33);
+  const d = await page.textContent(".lz-diag");
+  ok("El diagnóstico dice si las coordenadas llegan enteras, la separación entre puntos, los saltos y si la presión es plana", /coordenadas enteras 100%/.test(d) && /separación media/.test(d) && /salto máx/.test(d) && /presión 0\.12–0\.12 \(PLANA\)/.test(d), d.split("\n")[3]);
+  // Rebote: otro toque casi en el mismo sitio, enseguida y sin moverse, no es un trazo
+  const antes = (await rastro()).length;
+  await page.evaluate(({ caja, u }) => {
+    const svg = document.querySelector(".lienzo .lz-svg");
+    const ev = (t, x, y, id) => { const e = new PointerEvent(t, { pointerId: id, pointerType: "pen", clientX: caja.x + x * u, clientY: caja.y + y * u, bubbles: true, cancelable: true, isPrimary: true, button: 0 }); Object.defineProperty(e, "pressure", { value: 0.12 }); return e; };
+    const fin = [150 + 7, 320];
+    svg.dispatchEvent(ev("pointerdown", ...fin, 41));
+    for (let i = 1; i < 6; i++) svg.dispatchEvent(ev("pointermove", fin[0] + i * 4, fin[1] + i, 41));
+    svg.dispatchEvent(ev("pointerup", fin[0] + 20, fin[1] + 5, 41));
+    // rebote 18 ms después, junto al final, sin moverse
+    window.__rebote = new Promise((res) => setTimeout(() => {
+      svg.dispatchEvent(ev("pointerdown", fin[0] + 20.5, fin[1] + 5.5, 42));
+      setTimeout(() => { svg.dispatchEvent(ev("pointerup", fin[0] + 20.5, fin[1] + 5.5, 42)); res(true); }, 100);
+    }, 18));
+  }, { caja, u });
+  await page.evaluate(() => window.__rebote);
+  const despues = (await rastro()).length;
+  const dg = await page.textContent(".lz-diag");
+  ok("Un rebote del lápiz (toque sin moverse, 18 ms después y pegado al anterior) se descarta y se cuenta en el diagnóstico", despues === antes + 1 && /rebotes 1/.test(dg), `${antes} → ${despues}`);
+  // Un punto hecho a propósito (pasado un rato) sí se guarda
+  await page.waitForTimeout(700);
+  await page.evaluate(({ caja, u }) => {
+    const svg = document.querySelector(".lienzo .lz-svg");
+    const ev = (t, id) => { const e = new PointerEvent(t, { pointerId: id, pointerType: "pen", clientX: caja.x + 400 * u, clientY: caja.y + 500 * u, bubbles: true, cancelable: true, isPrimary: true, button: 0 }); Object.defineProperty(e, "pressure", { value: 0.12 }); return e; };
+    svg.dispatchEvent(ev("pointerdown", 43)); svg.dispatchEvent(ev("pointerup", 43));
+  }, { caja, u });
+  ok("Un punto hecho a propósito (pasado un rato) sí se guarda", (await rastro()).length === despues + 1);
+  // Copiar los datos crudos
+  await page.click(".lz-diag-caja >> text=Copiar los últimos trazos");
+  await page.waitForTimeout(300);
+  const copiado = await page.evaluate(() => navigator.clipboard.readText().catch(() => ""));
+  let json = null; try { json = JSON.parse(copiado); } catch {}
+  ok("«Copiar los últimos trazos (datos)» deja en el portapapeles los puntos crudos (x, y, ms, presión) para estudiarlos", json && json.trazos && json.trazos.length >= 1 && json.trazos[0].puntos_x_y_ms_presion.length > 10 && json.trazos[0].puntos_x_y_ms_presion[0].length === 4 && json.dpr === 2, copiado.slice(0, 80));
   await ctx.close();
 }
 

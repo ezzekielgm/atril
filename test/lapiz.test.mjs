@@ -2,7 +2,7 @@
 // no se separan más de unas décimas de punto, ni siquiera en una letra pequeña (una «e» de 12 unidades de alto, un
 // 1,2 % del ancho de la hoja). Antes (media de 5 puntos + quitar los de menos de 0,8-1,2) se separaban el doble o más.
 import assert from "node:assert/strict";
-import { crearTrazador, tramosDe, pathsDe, pathsSvg, anchoDe, limpiarDibujo, MIN_DIST } from "../src/dibujo-svg.js";
+import { crearTrazador, tramosDe, pathsDe, pathsSvg, anchoDe, limpiarDibujo, MIN_DIST, crearSuavizador } from "../src/dibujo-svg.js";
 
 let fallos = 0;
 const ok = (nombre, cond, extra = "") => { if (!cond) fallos++; console.log(`${cond ? "✔" : "✘"} ${nombre}${extra ? " — " + extra : ""}`); };
@@ -97,6 +97,23 @@ for (const [alto, paso, nombre] of [[12, 0.5, "«e» pequeña (12)"], [12, 1.2, 
   ok(`Los puntos a menos de ${MIN_DIST} se descartan (no se acumulan)`, tramosDe(aTrazo([[10, 10], [10.1, 10.1], [10.2, 10.1], [30, 10], [50, 10]])).length === 2);
   const d = limpiarDibujo({ h: 200, t: [aTrazo([[10, 10], [20, 15], [30, 10], [40, 15]])] });
   ok("Los dibujos guardados antes se siguen leyendo y pintando", d && d.t.length === 1 && pathsSvg(d.t[0]).includes('class="tz k-negro"'));
+}
+
+// ----- 4. Suavizado de la entrada (coordenadas redondeadas a píxeles enteros) -----
+{
+  const verdad = letraE(100, 100, 14, 0.4);
+  const entero = verdad.map(([x, y]) => [Math.round(x), Math.round(y)]); // lo que se sospecha que entrega Safari
+  const filtrar = (nivel, pts) => { const s = crearSuavizador(nivel); return pts.map(([x, y]) => s.filtrar(x, y)); };
+  const err = (pts) => Math.max(...pts.map((p) => distALinea(p, verdad)));
+  const e0 = err(filtrar(0, entero)), e1 = err(filtrar(1, entero)), e2 = err(filtrar(2, entero));
+  ok("El suavizado de la entrada reduce el error de unas coordenadas enteras (Nada > Medio)", e1 < e0, `${e0.toFixed(2)} → ${e1.toFixed(2)} → ${e2.toFixed(2)}`);
+  ok("«Medio» no deforma una «e» de 14 unidades (error máximo < 0,9)", e1 < 0.9, e1.toFixed(2));
+  ok("«Nada» deja los puntos tal cual y el primero nunca se mueve", filtrar(0, entero).every((p, i) => p[0] === entero[i][0] && p[1] === entero[i][1]) && filtrar(2, entero)[0][0] === entero[0][0]);
+  // Salida: lo más parecido a la curva, medido como antes con la curva pintada
+  const trazo = (pts) => ({ c: "negro", h: "b", s: 2.2, q: 1, p: pts.flatMap(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10, 40]) });
+  const pintada = (pts) => muestras(tramosDe(trazo(pts)));
+  const dev = (pts) => Math.max(...pintada(pts).map((p) => distALinea(p, verdad)));
+  ok("La línea pintada con «Medio» queda más cerca de la letra verdadera que sin suavizar", dev(filtrar(1, entero)) < dev(filtrar(0, entero)), `${dev(filtrar(0, entero)).toFixed(2)} → ${dev(filtrar(1, entero)).toFixed(2)}`);
 }
 
 console.log(fallos ? `\n${fallos} fallos` : "\nTodo bien");

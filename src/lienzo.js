@@ -3,7 +3,7 @@
 //  - «A texto»: una hoja de texto (<textarea>) donde «Escribir a mano» del iPad convierte en letra lo que se
 //    escribe con el lápiz. Lo hace el iPad: en un <textarea> es donde mejor funciona.
 //  - «A mano»: se dibuja; con el lápiz, el dedo mueve la hoja (la mano puede apoyarse). Sin lápiz, con el dedo.
-import { ANCHO, TINTAS, limpiarDibujo, claseDe, crearTrazador, pathsSvg } from "./dibujo-svg.js";
+import { ANCHO, TINTAS, limpiarDibujo, claseDe, crearTrazador, pathsSvg, crearSuavizador } from "./dibujo-svg.js";
 
 const NOMBRES = { negro: "Negro", azul: "Azul", rojo: "Rojo", verde: "Verde", amarillo: "Amarillo", rosa: "Rosa" };
 // Bolígrafo fino de serie (Ezequiel: «no escribe fino»): se pinta a 0,5 × este número (ver GROSOR_BOLI en dibujo-svg.js)
@@ -50,6 +50,12 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
   let lapizVisto = ls.get("atril.lapizVisto") === "1";
   let soloLapiz = ls.get("atril.lienzoSoloLapiz") != null ? ls.get("atril.lienzoSoloLapiz") === "1" : lapizVisto;
   let ultimaPresion = null;
+  // Suavizado de lo que escribe el lápiz (0 nada, 1 medio, 2 fuerte): se recuerda; de serie, medio
+  let nivelSuave = Number(ls.get("atril.lienzoSuave"));
+  if (![0, 1, 2].includes(nivelSuave) || ls.get("atril.lienzoSuave") == null) nivelSuave = 1;
+  let suave = crearSuavizador(nivelSuave), ultimoUpLapiz = null;
+  // Datos CRUDOS de lo que entrega el lápiz (para el diagnóstico): estadísticas del trazo y los últimos trazos tal cual llegaron
+  let est = null, crudos = [], ultimosCrudos = [];
   let cambios = false;
   let modo = conTexto && modoInicial === "texto" ? "texto" : "tinta";
 
@@ -83,7 +89,17 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
   const modos = conTexto ? h("div", { class: "lz-grupo lz-modo", role: "group", "aria-label": "Qué hace el lápiz" },
     btn({ "data-m": "texto", title: "El iPad pasa a letra lo que escribes" }, icono("aa") + "<span>A texto</span>"),
     btn({ "data-m": "tinta", title: "Se queda escrito a mano, como un dibujo" }, icono("pluma") + "<span>A mano</span>")) : null;
-  const caja = h("div", { class: "lz-herramientas", role: "toolbar" }, modos, herramientas, colores, grosores, acciones);
+  const suaves = h("div", { class: "lz-grupo lz-suave", role: "group", "aria-label": "Suavizado del trazo" },
+    h("span", { class: "lz-etq", text: "Suavizado" }),
+    ...[["0", "Nada"], ["1", "Medio"], ["2", "Fuerte"]].map(([n, t]) => btn({ "data-sv": n, class: "lz-txt", title: "Cuánto se alisa lo que escribe el lápiz" }, t)));
+  suaves.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-sv]");
+    if (!b) return;
+    nivelSuave = Number(b.dataset.sv);
+    ls.set("atril.lienzoSuave", String(nivelSuave));
+    pintarSuave();
+  });
+  const caja = h("div", { class: "lz-herramientas", role: "toolbar" }, modos, herramientas, colores, grosores, suaves, acciones);
 
   const svg = document.createElementNS(NS, "svg");
   svg.setAttribute("class", "lz-svg");
@@ -124,10 +140,11 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
     if (alCambiarModo) alCambiarModo(modo);
   });
 
+  function pintarSuave() { suaves.querySelectorAll("[data-sv]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.sv) === nivelSuave))); if (diag.on) pintarDiag(); }
   function pintarSolo() { bSolo.setAttribute("aria-pressed", String(soloLapiz)); hoja.classList.toggle("solo-lapiz", soloLapiz); }
 
   // ---------- Diagnóstico: qué entrega el lápiz, en pantalla (para que se pueda mandar una captura) ----------
-  const diag = { on: false, lineas: [], cuenta: { down: 0, move: 0, up: 0, cancel: 0, lost: 0, agrupados: 0, ignorados: 0 }, caja: null, ultimoMove: 0 };
+  const diag = { on: false, lineas: [], cuenta: { down: 0, move: 0, up: 0, cancel: 0, cancelDedo: 0, lost: 0, agrupados: 0, ignorados: 0, rebotes: 0 }, caja: null, ultimoMove: 0 };
   const hora = () => { const d = new Date(); return `${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}.${String(d.getMilliseconds()).padStart(3, "0")}`; };
   const f = (v, n = 2) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(n) : "—");
   function datosPuntero(e) {
@@ -144,7 +161,8 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
     const c = diag.cuenta;
     diag.caja.textContent = [
       `DIAGNÓSTICO · solo lápiz: ${soloLapiz ? "sí" : "no"} · lápiz visto: ${lapizVisto ? "sí" : "no"} · modo: ${modo} · herramienta: ${herramienta}`,
-      `down ${c.down} · move ${c.move} (agrupados: ${c.agrupados}) · up ${c.up} · CANCEL ${c.cancel} · perdido ${c.lost} · ignorados ${c.ignorados}`,
+      `down ${c.down} · move ${c.move} (agrupados: ${c.agrupados}) · up ${c.up} · CANCEL lápiz ${c.cancel} · CANCEL dedo ${c.cancelDedo} · perdido ${c.lost} · ignorados ${c.ignorados} · rebotes ${c.rebotes}`,
+      `suavizado: ${["nada", "medio", "fuerte"][nivelSuave]}` + (est && est.n ? ` · último trazo, datos CRUDOS: ${est.n} puntos · coordenadas enteras ${Math.round((100 * est.enteras) / est.n)}% · separación media ${f(est.dist / Math.max(1, est.n - 1), 2)} px · salto máx. ${f(est.salto, 1)} px · intervalo medio ${f(est.dt / Math.max(1, est.n - 1), 1)} ms · presión ${f(est.pmin)}–${f(est.pmax)}${est.pmax - est.pmin < 0.02 ? " (PLANA)" : ""}` : ""),
       `trazos ${trazos.length} · puntos del último ${trazos.length ? trazos[trazos.length - 1].p.length / 3 : 0} · ${devicePixelRatio}x · ${navigator.maxTouchPoints} toques`,
       ...diag.lineas,
     ].join("\n");
@@ -155,7 +173,11 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
     if (diag.on) {
       diag.caja = h("pre", { class: "lz-diag", "aria-live": "off" });
       const copiar = btn({ class: "lz-diag-copiar", onclick: async () => { try { await navigator.clipboard.writeText(diag.caja.textContent); copiar.textContent = "Copiado"; } catch { copiar.textContent = "No se pudo copiar"; } setTimeout(() => { copiar.textContent = "Copiar"; }, 1500); } }, "Copiar");
-      diag.envoltorio = h("div", { class: "lz-diag-caja" }, diag.caja, copiar);
+      const copiarDatos = btn({ class: "lz-diag-copiar", onclick: async () => {
+        const datos = JSON.stringify({ ua: navigator.userAgent, dpr: devicePixelRatio, ancho: Math.round(svg.getBoundingClientRect().width), suavizado: nivelSuave, trazos: ultimosCrudos.map((t) => ({ tipo: t.pt, suave: t.suave, n: t.n, puntos_x_y_ms_presion: t.p })) });
+        try { await navigator.clipboard.writeText(datos); copiarDatos.textContent = `Copiados (${Math.round(datos.length / 1024)} KB)`; } catch { copiarDatos.textContent = "No se pudo copiar"; } setTimeout(() => { copiarDatos.textContent = "Copiar los últimos trazos (datos)"; }, 2500);
+      } }, "Copiar los últimos trazos (datos)");
+      diag.envoltorio = h("div", { class: "lz-diag-caja" }, diag.caja, copiar, copiarDatos);
       raiz.append(diag.envoltorio);
       pintarDiag();
     } else { if (diag.envoltorio) diag.envoltorio.remove(); diag.caja = diag.envoltorio = null; }
@@ -233,11 +255,21 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
   }
   function anadir(e) {
     const [x0, y0] = punto(e);
-    const x = Math.round(Math.min(ANCHO, Math.max(0, x0)) * 10) / 10, y = Math.round(Math.min(H, Math.max(0, y0)) * 10) / 10;
+    // Estadísticas de lo que llega del lápiz, tal cual (antes de filtrar nada)
+    const ahora = e.timeStamp || performance.now();
+    est.n++;
+    if (Number.isInteger(e.clientX) && Number.isInteger(e.clientY)) est.enteras++;
+    if (est.ux != null) { const d = Math.hypot(e.clientX - est.ux, e.clientY - est.uy); est.dist += d; est.salto = Math.max(est.salto, d); est.dt += ahora - est.ut; }
+    est.ux = e.clientX; est.uy = e.clientY; est.ut = ahora;
+    if (typeof e.pressure === "number") { est.pmin = Math.min(est.pmin, e.pressure); est.pmax = Math.max(est.pmax, e.pressure); }
+    if (crudos.length < 4000) crudos.push([Math.round(e.clientX * 100) / 100, Math.round(e.clientY * 100) / 100, Math.round(ahora - est.t0), Math.round((e.pressure || 0) * 100) / 100]);
+    actual.crudo = [x0, y0];
+    const [fx, fy] = suave.filtrar(x0, y0);
+    const x = Math.round(Math.min(ANCHO, Math.max(0, fx)) * 10) / 10, y = Math.round(Math.min(H, Math.max(0, fy)) * 10) / 10;
     const pr = actual.q ? Math.round(presionDe(e) * 100) : 50;
     const antes = traz.n();
-    const nuevos = traz.anadir(x, y, pr);
-    if (traz.n() > antes) actual.p.push(x, y, pr);
+    const nuevos = traz.anadir(x, y, Math.round(pr));
+    if (traz.n() > antes) actual.p.push(x, y, Math.round(pr));
     for (const t of nuevos) pintarTramo(cCapa, t);
   }
   function pintarCola() {
@@ -292,6 +324,10 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
     ultimaPresion = null;
     actual = { c: color[herramienta], h: herramienta, s: grosor[herramienta], q: e.pointerType === "pen" ? 1 : 0, p: [] };
     traz = crearTrazador(actual);
+    suave = crearSuavizador(nivelSuave);
+    est = { n: 0, enteras: 0, dist: 0, salto: 0, dt: 0, pmin: 9, pmax: -1, ux: null, uy: null, ut: 0, t0: e.timeStamp || performance.now() };
+    crudos = [];
+    actual.t0 = performance.now();
     prepararVivo();
     anadir(e);
     pintarCola();
@@ -309,7 +345,7 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
     pintarCola();
   });
   const fin = (e) => {
-    if (e.type === "pointercancel") { diag.cuenta.cancel++; logDiag("CANCEL", `${datosPuntero(e)} — el sistema ha cancelado el toque${e.pointerId === activo ? " (el trazo se guarda tal como iba)" : ""}`); }
+    if (e.type === "pointercancel") { if (e.pointerType === "touch") diag.cuenta.cancelDedo++; else diag.cuenta.cancel++; logDiag("CANCEL", `${datosPuntero(e)} — el sistema ha cancelado el toque${e.pointerId === activo ? " (el trazo se guarda tal como iba)" : ""}`); }
     else { diag.cuenta.up++; if (e.pointerId === activo) logDiag("up", datosPuntero(e)); }
     if (dedo && e.pointerId === dedo.id) { dedo = null; return; }
     if (e.pointerId !== activo) return;
@@ -320,12 +356,26 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
       pintarTrazos();
       return;
     }
-    if (actual) {
+    if (actual && actual.q) {
+      // Un rebote del lápiz al levantarlo (otro toque casi en el mismo sitio, enseguida y sin moverse) no es un trazo: dejaría un puntito feo
+      const ahoraT = performance.now(), dur = ahoraT - actual.t0;
+      const p0 = actual.p, largo = p0.length >= 6 ? Math.hypot(p0[p0.length - 3] - p0[0], p0[p0.length - 2] - p0[1]) : 0;
+      const cerca = ultimoUpLapiz && actual.p.length >= 3 && Math.hypot(p0[0] - ultimoUpLapiz.x, p0[1] - ultimoUpLapiz.y) < 14;
+      if (dur < 260 && largo < 3 && cerca && actual.t0 - ultimoUpLapiz.t < 250) {
+        diag.cuenta.rebotes++; logDiag("rebote", `trazo de ${Math.round(dur)} ms sin moverse, ${Math.round(actual.t0 - ultimoUpLapiz.t)} ms después del anterior: se descarta`);
+        actual.p.length = 0;
+      }
+    }
+    if (actual && actual.p.length) {
       // El último punto de verdad (aunque estuviera muy cerca del anterior), para que la línea llegue donde se levantó
+      if (actual.crudo && nivelSuave) { const k = traz.n(); traz.anadir(Math.round(actual.crudo[0] * 10) / 10, Math.round(Math.min(H, Math.max(0, actual.crudo[1])) * 10) / 10, Math.round(ultimaPresion != null ? ultimaPresion * 100 : 50)); if (traz.n() > k) { const u = traz.ultimo(); actual.p.push(u[0], u[1], u[2]); } }
       const antes = traz.n();
       traz.cerrar();
       const u = traz.ultimo();
       if (traz.n() > antes && u) actual.p.push(u[0], u[1], u[2]);
+      if (actual.q && actual.p.length) ultimoUpLapiz = { t: performance.now(), x: actual.p[actual.p.length - 3], y: actual.p[actual.p.length - 2] };
+      ultimosCrudos.push({ pt: actual.q ? "pen" : "otro", suave: nivelSuave, n: crudos.length, p: crudos });
+      if (ultimosCrudos.length > 3) ultimosCrudos.shift();
     }
     if (actual && actual.p.length >= 3) {
       trazos.push(actual);
@@ -440,5 +490,6 @@ export function abrirLienzo({ datos = null, alGuardar, alQuitar = null, confirma
   pintarTrazos();
   pintarModo();
   pintarSolo();
+  pintarSuave();
   return { cerrar };
 }

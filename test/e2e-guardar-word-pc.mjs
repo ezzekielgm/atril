@@ -25,7 +25,7 @@ const HTML = "<h2>Parte (5 min)</h2><p>Un texto cualquiera para el discurso.</p>
         if (cmd === "guardar_como") return window.__eligeRuta;
         if (cmd === "fecha_archivo") return 1;
         if (cmd === "archivos_pendientes") return [];
-        if (cmd === "version_app") return "1.0.30";
+        if (cmd === "version_app") return "99.0.0"; // nunca más vieja que la última publicación: si no, sale el aviso de versión nueva
         return null;
       },
     };
