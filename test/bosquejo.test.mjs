@@ -7,7 +7,7 @@ import mammoth from "mammoth";
 import { parsearBosquejo, bosquejoAHtml, dividirFrases, enMinusculas } from "../src/bosquejo.js";
 import { buscarCitas } from "../src/biblia.js";
 import { maxSinHablar, parsearTiempo, sinHablar, ajustar, tiemposDeParte, mover, repartoIgual, repartoEscrito, reescalar, marcaDe, sinMarca, duracionVideo, unidadDeBloque, unidadesDeRango, fmt, PASO } from "../src/reparto-motor.js";
-import { crearPlan, tiempoPrevisto, contarPalabras } from "../src/tiempo.js";
+import { crearPlan, tiempoPrevisto, contarPalabras, vistaDePlan } from "../src/tiempo.js";
 import { buildDocx } from "../src/docx-export.js";
 import { STYLE_MAP_BOSQUEJO } from "../src/estilos-word.js";
 import { minimosPartes } from "../src/reparto.js";
@@ -196,6 +196,56 @@ const u = (n, extra = {}) => Array.from({ length: n }, () => ({ fijo: null, seg:
   prueba("Al volver a abrirlo, los puntos, preguntas e instrucciones recuperan su tipo", (v.match(/<p class="punto">/g) || []).length === 7 && (v.match(/<p class="pregunta">/g) || []).length === 4 && (v.match(/<p class="instruccion">/g) || []).length === 2, `${(v.match(/class="punto"/g) || []).length}/${(v.match(/class="pregunta"/g) || []).length}/${(v.match(/class="instruccion"/g) || []).length}`);
   prueba("…y los tiempos (el de un punto «(1:30)» y el de la parte «(8,5 min)») siguen en el texto", v.includes("Veamos tres ejemplos de paciencia. (1:30)</p>") && v.includes("(8,5 min)"));
   prueba("…y el vídeo con su duración", v.includes("[Pon el vídeo Esperar con calma (2:05)]"));
+}
+
+// ---------- 6. Ritmo con las duraciones «(m:ss)», respuestas del público y vídeos en medio de un punto (texto inventado) ----------
+{
+  const bloquesHtml = (html) => {
+    const out = []; const re = /<(h\d|p)(?: class="([^"]*)")?>(.*?)<\/\1>/g; let m;
+    while ((m = re.exec(html))) out.push({ tagName: m[1].toUpperCase(), className: m[2] || "", textContent: m[3].replace(/<[^>]+>/g, "") });
+    return out;
+  };
+  const pal = (n, p) => Array.from({ length: n }, (_, i) => p + i).join(" ");
+  // Como los discursos de Ezequiel: el punto dura lo que habla él debajo (preguntas y textos incluidos); respuestas y vídeo, aparte
+  const HTML = `<h2>PRIMERA PARTE (8 min)</h2><p class="punto">Idea uno. (1:00)</p><p>${pal(20, "a")}</p>` +
+    `<p class="punto">Idea dos. (2:00)</p><p>${pal(20, "b")}</p><p class="pregunta">¿Pregunta uno?</p><p class="publico">Respuestas del público (1:30)</p>` +
+    `<p>${pal(30, "c")}</p><p class="pregunta">¿Pregunta dos?</p><p class="publico">Respuestas del público (1:30)</p><p>${pal(10, "d")}</p>` +
+    `<p class="instruccion">[Pon el vídeo Algo inventado (1:00)]</p><p>${pal(10, "e")}</p>` +
+    `<p class="punto">Idea tres. (1:00)</p><p>${pal(20, "f")}</p>` +
+    `<h2>SEGUNDA PARTE (2 min)</h2><p>${pal(40, "g")}</p>`;
+  const comprobar = (bl, como) => {
+    const plan = crearPlan(bl, 10);
+    const ini = (f) => plan.inicioBloque[bl.findIndex(f)];
+    const t = (f) => tiempoPrevisto(plan, ini(f));
+    const resp = bl.map((b, i) => i).filter((i) => /^Respuestas/.test(bl[i].textContent));
+    const tResp = resp.map((i) => [tiempoPrevisto(plan, plan.inicioBloque[i]), tiempoPrevisto(plan, plan.inicioBloque[i + 1])]);
+    prueba(`${como}: cada punto empieza donde suman los anteriores (0:00, 1:00 y 7:00 = 1 + 2 + 1:30 + 1:30 + 1:00)`, Math.abs(t((b) => b.textContent.startsWith("Idea dos")) - 60) < 1 && Math.abs(t((b) => b.textContent.startsWith("Idea tres")) - 420) < 1, `${t((b) => b.textContent.startsWith("Idea dos"))} / ${t((b) => b.textContent.startsWith("Idea tres"))}`);
+    prueba(`${como}: las dos respuestas del público duran 1:30 cada una en el plan, aunque estén en medio del punto`, tResp.length === 2 && tResp.every(([a, b]) => Math.abs(b - a - 90) < 1), JSON.stringify(tResp.map(([a, b]) => Math.round(b - a))));
+    const iv = bl.findIndex((b) => /vídeo/.test(b.textContent));
+    prueba(`${como}: el vídeo dura 1:00 en el plan`, Math.abs(tiempoPrevisto(plan, plan.inicioBloque[iv + 1]) - tiempoPrevisto(plan, plan.inicioBloque[iv]) - 60) < 1);
+    const tc = t((b) => b.textContent.startsWith("c0")), tp2 = t((b) => b.textContent === "¿Pregunta dos?");
+    prueba(`${como}: lo que hablas después de unas respuestas sigue siendo tiempo del punto (no se queda sin tiempo)`, tp2 - tc > 15 && Math.abs(tc - tResp[0][1]) < 0.01, `${Math.round(tc)} → ${Math.round(tp2)}`);
+    prueba(`${como}: las partes siguen cuadrando (8:00 y 10:00)`, Math.abs(t((b) => b.textContent.startsWith("SEGUNDA")) - 480) < 1 && Math.abs(tiempoPrevisto(plan, plan.totalPalabras) - 600) < 1);
+    prueba(`${como}: el plan sabe que no hablas 4:00 (dos respuestas y el vídeo)`, plan.noHablaSeg === 240 && plan.silencios.size === 3, `${plan.noHablaSeg} s, ${plan.silencios.size} bloques`);
+    return { plan, resp };
+  };
+  const { plan, resp } = comprobar(bloquesHtml(HTML), "Con los estilos del bosquejo");
+  // En un bloque de respuestas no hablas ni mueves el texto: estar ahí es ir en tiempo mientras dure su hueco
+  const w = plan.inicioBloque[resp[0]] + 1, [a, b] = [tiempoPrevisto(plan, plan.inicioBloque[resp[0]]), tiempoPrevisto(plan, plan.inicioBloque[resp[0] + 1])];
+  prueba("Parado en las respuestas: lo previsto es la hora del cronómetro mientras dure su hueco", Math.abs(tiempoPrevisto(plan, w, a + 40) - (a + 40)) < 0.01 && Math.abs(tiempoPrevisto(plan, w, a - 30) - a) < 0.01 && Math.abs(tiempoPrevisto(plan, w, b + 100) - b) < 0.01);
+  prueba("Fuera de las respuestas, la hora del cronómetro no cambia lo previsto", tiempoPrevisto(plan, 5, 999) === tiempoPrevisto(plan, 5));
+  // Sin estilos (todo «Normal»): manda el «(m:ss)» del final del texto
+  comprobar(bloquesHtml(HTML.replace(/<p class="[^"]*">/g, "<p>")), "Sin estilos, solo con el texto");
+  prueba("Un texto bíblico o una referencia entre paréntesis no se toma por un tiempo", vistaDePlan([{ tagName: "P", className: "", textContent: "Como dice (Sl 66:19, 20)" }, { tagName: "P", className: "", textContent: "[Lee Romanos 2:21]" }]).every((b) => b.className === ""));
+  // Word de ida y vuelta (estilos «Punto del bosquejo», «No hablo yo», «Instrucción del bosquejo»)
+  const blob = await buildDocx("Inventado", HTML, { datos: null });
+  const res = await mammoth.convertToHtml({ buffer: Buffer.from(await blob.arrayBuffer()) }, { styleMap: STYLE_MAP_BOSQUEJO });
+  comprobar(bloquesHtml(res.value), "Al abrir el Word");
+  // Un discurso de antes, solo con «(N min)» en los títulos: igual que siempre (por palabras dentro de cada parte)
+  const viejo = bloquesHtml(`<h2>A (4 min)</h2><p>${pal(100, "x")}</p><h2>B (6 min)</h2><p>${pal(50, "y")}</p>`);
+  const pv = crearPlan(viejo, 10);
+  const porPalabras = (w) => { const s = pv.secciones.find((x) => w < x.palabraFin); return s.tInicio + ((w - s.palabraInicio) / (s.palabraFin - s.palabraInicio)) * (s.tFin - s.tInicio); };
+  prueba("Un discurso solo con «(N min)» en los títulos va como antes (por palabras dentro de cada parte)", pv.tramos === null && pv.secciones.length === 2 && [0, 51, 127, 150].every((w) => Math.abs(tiempoPrevisto(pv, w, 999) - porPalabras(w)) < 0.01), [0, 51, 127, 150].map((w) => Math.round(tiempoPrevisto(pv, w))).join(" / "));
 }
 
 console.log(fallos ? `\n${fallos} fallos` : "\nTodo bien");

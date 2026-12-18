@@ -3340,7 +3340,7 @@ const reader = {
       else {
         if (resta <= Math.max(60, objetivo * 0.1)) aviso = "warn";
         const w = this.palabraLeida();
-        if (w != null && !(sil && quedaSil > 0)) this.lastPace = tiempoPrevisto(plan, w) - seg;
+        if (w != null && !(sil && quedaSil > 0)) this.lastPace = tiempoPrevisto(plan, w, seg) - seg;
         const d = this.lastPace == null ? 0 : this.lastPace;
         // Mientras dura un bloque «No hablo yo» (respuestas, vídeo…), se cuenta atrás en vez de decir si vas adelantado o retrasado
         if (sil && quedaSil > 0) { estado = "escucha"; largo = `${sil.etiqueta} · ${mmss(quedaSil)}`; corto = mmss(quedaSil); }
