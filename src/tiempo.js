@@ -180,10 +180,27 @@ export function tiempoPrevisto(plan, palabra, ahora = null) {
 }
 
 /** Palabra por la que vas leyendo según lo que se ve en pantalla (línea a un tercio de la altura). */
+/**
+ * Dónde está la línea de lectura (0 = arriba de la pantalla, 1 = abajo). Normalmente a un tercio, pero arriba del
+ * todo del texto estás en la primera palabra (antes, con el cronómetro recién puesto, ya decía «Adelantado» porque
+ * la línea caía en el segundo párrafo): en el primer tercio de desplazamiento la línea baja desde arriba, y al final
+ * del texto sigue bajando hasta abajo, para llegar a la última palabra. `velocidad` = cuánto hay que desplazar por
+ * cada línea de texto leída (0,5 mientras la línea baja, 1 el resto), para el desplazamiento automático.
+ */
+export function lineaDeLectura(scrollEl) {
+  const h = scrollEl.clientHeight || 1, max = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+  const s = Math.min(Math.max(0, scrollEl.scrollTop), max);
+  if (max <= 4) return { f: 0, velocidad: 1 };
+  if (max <= h) return { f: s / max, velocidad: max / (max + h) };
+  if (s < h * 0.33) return { f: s / h, velocidad: 0.5 };
+  if (max - s < h * 0.67) return { f: 1 - (max - s) / h, velocidad: 0.5 };
+  return { f: 0.33, velocidad: 1 };
+}
+
 export function palabraActual(plan, scrollEl, contenido) {
   if (!plan) return 0;
   const r = scrollEl.getBoundingClientRect();
-  const y = r.top + r.height * 0.33;
+  const y = r.top + r.height * lineaDeLectura(scrollEl).f;
   const hijos = contenido.children;
   // Búsqueda del bloque que cruza la línea
   let elegido = 0;

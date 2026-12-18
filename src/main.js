@@ -3,7 +3,7 @@
 
 import { enlazarCitas, buscarCitas, enlaceCita, citaCompleta, esDeLaCita, limpiarVersiculo } from "./biblia.js";
 import { NOVEDADES, novedadesDesde } from "./novedades.js";
-import { crearPlan, tiempoPrevisto, palabraActual, mmss, contarPalabras, minutosEstimados, minutosDeTitulo, tituloSinMinutos, ritmoDeEnsayos, analizarEnsayos, PALABRAS_POR_MINUTO } from "./tiempo.js";
+import { crearPlan, tiempoPrevisto, palabraActual, lineaDeLectura, mmss, contarPalabras, minutosEstimados, minutosDeTitulo, tituloSinMinutos, ritmoDeEnsayos, analizarEnsayos, PALABRAS_POR_MINUTO } from "./tiempo.js";
 import { limpiarDibujo, figuraDibujo, svgDibujo } from "./dibujo-svg.js";
 import { COLORES, LETRAS, claseValida, claseDeFondo, colorDeMark, claseLetraValida, claseDeLetra, rgbDe } from "./colores.js";
 import { crearPlantilla, repartirMinutos } from "./plantilla.js";
@@ -3049,11 +3049,11 @@ function decorarPausas(root) {
   }
 }
 
-/** Índice del bloque que cruza la línea a un tercio de la pantalla (0 si se está arriba del todo). */
+/** Índice del bloque que cruza la línea de lectura (a un tercio de la pantalla; arriba del todo, el primero: `lineaDeLectura`). */
 function bloqueEnLinea(scrollEl, contenido) {
   if (scrollEl.scrollTop <= 4) return 0;
   const r = scrollEl.getBoundingClientRect();
-  const y = r.top + r.height * 0.33;
+  const y = r.top + r.height * lineaDeLectura(scrollEl).f;
   const hijos = contenido.children;
   let elegido = 0;
   for (let i = 0; i < hijos.length; i++) {
@@ -4139,7 +4139,8 @@ const presentar = {
     if (mover) {
       if (t - a.medido > 1000) this.autoMedir();
       if (Math.abs(sc.scrollTop - a.pos) > 3) a.pos = sc.scrollTop; // lo ha movido la persona o el tamaño de letra
-      a.pos += (a.pxPorPalabra * a.wpm / 60) * dt * (cruza ? 12 : 1);
+      // Al principio y al final la línea de lectura baja por la pantalla (lineaDeLectura): ahí el texto sube a media velocidad
+      a.pos += (a.pxPorPalabra * a.wpm / 60) * dt * (cruza ? 12 : lineaDeLectura(sc).velocidad);
       sc.scrollTop = a.pos;
     } else a.pos = sc.scrollTop;
     a.raf = requestAnimationFrame((x) => this.autoPaso(x));
@@ -4510,7 +4511,7 @@ const prompter = {
     if (!this.pausado && !this.tocando) {
       if (t - this.medido > 1000) this.medir();
       if (Math.abs(sc.scrollTop - this.pos) > 3) this.pos = sc.scrollTop; // lo ha movido el usuario o el zoom
-      this.pos += (this.pxPorPalabra * this.wpm / 60) * dt;
+      this.pos += (this.pxPorPalabra * this.wpm / 60) * dt * lineaDeLectura(sc).velocidad; // como al presentar: va con la línea de lectura
       sc.scrollTop = this.pos;
       if (sc.scrollTop >= sc.scrollHeight - sc.clientHeight - 1) { this.pausado = true; this.pintar(); toast("Has llegado al final."); }
     }
